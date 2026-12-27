@@ -52,3 +52,5 @@ function welcome() {
 const waiting = setInterval(() => { if (!ready) return; clearInterval(waiting); if (!settings.some(x => x.id === 'open')) welcome(); }, 200);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+/* Passwortabfrage: die App dahinter ist unscharf. */
+document.head.insertAdjacentHTML('beforeend', '<style>dialog:has(#w-pass)::backdrop{-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}</style>');
