@@ -40,7 +40,7 @@ function welcome() {
   const form = el('form', { className: 'stack' }, el('label', {}, 'Passwort', word), el('label', { className: 'tick' }, show, 'Passwort anzeigen'), note,
     el('p', { textContent: 'Du brauchst es auf diesem Gerät nur einmal. Alles, was du einträgst, bleibt nur hier. Sichere es ab und zu unter Einstellungen mit „Alles sichern“.' }),
     touchDevice && !matchMedia('(display-mode: standalone)').matches ? el('p', { textContent: 'Lege die Seite zuerst auf den Startbildschirm und öffne sie dort. Auf dem iPhone geht das in Safari über Teilen und „Zum Home-Bildschirm“. Sonst können die Daten verloren gehen.' }) : '', row(run));
-  note.style.cssText = 'color:light-dark(#b3261e,#ff8a80);font-weight:600';
+  note.style.cssText = 'color:#b3261e;color:light-dark(#b3261e,#ff8a80);font-weight:600';
   form.onsubmit = async e => {
     e.preventDefault(); if (!word.value.trim()) return word.focus(); run.disabled = true; run.textContent = 'Wird geprüft …'; note.hidden = true;
     try { await restore(await unlock(word.value)); await store.put('settings', 'open', { at: Date.now() }); d.removeEventListener('cancel', stay); document.removeEventListener('keydown', noEsc, true); d.close(); drawWork(); toast('Fertig. Alle Zettel sind da.'); }

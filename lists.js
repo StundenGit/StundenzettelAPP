@@ -33,7 +33,8 @@ const num = h => (h || 0).toLocaleString('de-DE', { minimumFractionDigits: 2, ma
 const total = l => l.reduce((n, e) => n + (e.h || 0), 0);
 const plus = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const project = id => projects.find(p => p.id === id);
-const place = e => project(e.project)?.name || e.site || 'Ohne Projekt';
+const siteName = e => project(e.project)?.name || e.site || '';      // auf dem Zettel bleibt das Feld sonst leer
+const place = e => siteName(e) || 'Ohne Projekt';
 const byDay = (a, b) => b.day.localeCompare(a.day) || b.made - a.made;
 const btn = (text, onclick, more = {}) => el('button', { type: 'button', textContent: text, onclick, ...more });
 const nope = e => { console.warn(e); toast('Speichern hat nicht geklappt. Bitte noch einmal versuchen.'); };
@@ -48,8 +49,12 @@ function drawWork() {
   }));
   if (folder && folder[0] !== NONE && ready && !project(folder)) folder = null;
   $('up').hidden = !folder; $('head').textContent = folder ? folderName(folder) : TABS[tab];
-  const add = $('add'); add.hidden = !!folder || tab === 'mehr';
-  if (tab === 'stunden') { add.textContent = 'Eintragen'; add.onclick = () => hourDialog(null, isoDay(new Date())); }
+  /* Im Projektordner oben nur „+ Neu“ und „•••“. */
+  const own = !!folder && folder[0] !== NONE, add = $('add'); add.hidden = (!!folder && !own) || tab === 'mehr';
+  let more = $('more'); if (!more) add.after(more = btn('•••', null, { id: 'more', ariaLabel: 'Aktionen zum Projekt' }));
+  more.hidden = !own; more.onclick = () => folderMenu(folder);
+  if (own) { const id = folder; add.textContent = '+ Neu'; add.onclick = () => folderNew(id); }
+  else if (tab === 'stunden') { add.textContent = 'Eintragen'; add.onclick = () => hourDialog(null, isoDay(new Date())); }
   else if (tab === 'projekte') { add.textContent = 'Neues Projekt'; add.onclick = () => projectDialog(); }
   else if (tab !== 'mehr') { add.textContent = 'Neu'; add.onclick = () => newDialog(tab); }
   const box = $('list');
@@ -111,7 +116,7 @@ function hoursView() {
     el('strong', { textContent: `KW ${week(weekStart)}, ${deDay(weekStart).slice(0, 6)} bis ${deDay(plus(weekStart, 6))}` }), btn('›', () => step(7), { ariaLabel: 'Nächste Woche' }),
     btn('Heute', () => { weekStart = monday(new Date()); drawWork(); })), weekChart(days, all));
   days.forEach((day, i) => {
-    const list = all.filter(e => e.day === day).sort((a, b) => (a.from || '').localeCompare(b.from || '') || a.made - b.made), head = el('div', { className: 'day', id: 'day-' + i }, el('h3', { textContent: `${DAYS[i]}, ${deDay(fromIso(day)).slice(0, 6)}` }));
+    const list = all.filter(e => e.day === day).sort((a, b) => (a.from || '').localeCompare(b.from || '') || a.made - b.made), head = el('div', { className: day === isoDay(new Date()) ? 'day today' : 'day', id: 'day-' + i }, el('h3', { textContent: `${DAYS[i]}, ${deDay(fromIso(day)).slice(0, 6)}` }));
     if (list.length) { const d = overtime(list), t = [list.length > 1 ? num(total(list)) + ' Std.' : '', d ? signed(d) : ''].filter(Boolean).join(' · '); if (t) head.append(el('span', { textContent: t })); }
     else {
       const last = hours.filter(e => e.day < day && e.day >= isoDay(plus(fromIso(day), -7))).sort(byDay)[0]?.day;
@@ -373,7 +378,7 @@ function prefill(kind, day, proj) {
     const from = l.map(e => e.from).filter(Boolean).sort(), to = l.map(e => e.to).filter(Boolean).sort(), pause = l.reduce((n, e) => n + (e.pause || 0), 0);
     sum += total(l);
     Object.assign(f, { [name + ' Beginn']: from[0] || '', [name + ' Ende']: to.at(-1) || '', [name + ' Pause']: pause ? pause + ' Min.' : '', [name + ' Stunden']: num(total(l)),
-      [name + ' Baustellen']: l.map(e => `${place(e)} ${num(e.h)}${e.who ? ' mit ' + e.who : ''}`).join(', ') });
+      [name + ' Baustellen']: l.filter(siteName).map(e => `${siteName(e)} ${num(e.h)}${e.who ? ' mit ' + e.who : ''}`).join(', ') });
   });
   if (sum) f['Summe Stunden'] = num(sum);
   return f;
@@ -405,9 +410,9 @@ function prefillOwn(layout, kind, day, proj) {
   const from = isoDay(mon), to = isoDay(end);
   let l = hours.filter(e => e.day >= from && e.day <= to && (kind === 'woche' ? !proj || e.project === proj : kind === 'bau' && proj && e.project === proj))
     .sort((a, b) => a.day.localeCompare(b.day) || (a.from || '').localeCompare(b.from || '') || a.made - b.made)
-    .map(e => ({ day: e.day, h: e.h, what: place(e), who: e.boss ? [e.boss] : [] }));
+    .map(e => ({ day: e.day, h: e.h, what: siteName(e), who: e.boss ? [e.boss] : [] }));
   const rows = kind === 'woche' ? 24 : 6;      // Wochenzettel: 6 Zeilen oben und 18 in der Materialtabelle
-  if (l.length > rows) l = [...new Set(l.map(e => e.day))].map(d => { const x = l.filter(e => e.day === d); return { day: d, h: total(x), what: x.length > 1 ? x.map(e => `${e.what} ${num(e.h)}`).join(' / ') : x[0].what, who: [...new Set(x.flatMap(e => e.who))] }; });
+  if (l.length > rows) l = [...new Set(l.map(e => e.day))].map(d => { const x = l.filter(e => e.day === d); return { day: d, h: total(x), what: x.length > 1 ? x.filter(e => e.what).map(e => `${e.what} ${num(e.h)}`).join(' / ') : x[0].what, who: [...new Set(x.flatMap(e => e.who))] }; });
   if (l.length > rows) toast('Der Zettel hat nur ' + rows + ' Zeilen. Der ' + deDay(fromIso(l[rows].day)) + ' passt nicht mehr darauf.', 9000);
   l.slice(0, 6).forEach((e, n) => Object.assign(f, { ['DatumRow' + (n + 1)]: deDay(fromIso(e.day)), ['Baustelle FunktionRow' + (n + 1)]: kind === 'woche' ? e.what : '', ['MitarbeiterRow' + (n + 1)]: e.who.join(', '), ['StdRow' + (n + 1)]: num(e.h) }));
   const split = layout === 'schein2';      // eigener Wochenzettel-Vordruck: rechts neben der Bezeichnung ist Platz für den Monteur
@@ -467,10 +472,16 @@ function content(l, id) {
   const onWeek = s => !!s && !!named && kindOf(s) === 'woche' && Object.entries(s.f || {}).some(([k, v]) => /^(Baustelle Funktion|Einheit Bezeichnung)/.test(k) && typeof v === 'string' && named.test(v.trim()));
   return [...new Set([...inFolder(l, id), ...l.filter(x => onWeek(l === files ? sheets.find(s => s.id === x.sheet) : x))])].sort(byDay);
 }
+function folderNew(id) {
+  dialog('Neu in „' + folderName(id) + '“', el('div', { className: 'stack' }, ...Object.entries(KINDS).filter(([k]) => !noProject(k)).map(([k, n]) => btn(n, () => newDialog(k, { project: id })))), row(closeBtn()));
+}
+function folderMenu(id) {
+  const filled = content(sheets, id).length || content(files, id).length;
+  dialog(folderName(id), el('div', { className: 'stack' }, filled ? btn('Ordner speichern', () => saveFolder(id)) : '', btn('Bearbeiten', () => projectDialog(project(id))), btn('Löschen', () => dropProject(project(id)))), row(closeBtn('Schließen')));
+}
 function folderView() {
   const pdfs = content(files, folder), mine = content(sheets, folder), h = inFolder(hours, folder).sort(byDay), out = [];
-  if (folder[0] !== NONE) out.push(el('div', { className: 'week' }, ...Object.entries(KINDS).filter(([k]) => !noProject(k)).map(([k, n]) => btn('+ ' + n, () => newDialog(k, { project: folder }))), btn('Bearbeiten', () => projectDialog(project(folder))), btn('Löschen', () => dropProject(project(folder)))));
-  if (mine.length || pdfs.length) out.push(el('div', { className: 'week' }, btn('Ordner speichern', () => saveFolder(folder))));
+  if (folder[0] === NONE && (mine.length || pdfs.length)) out.push(el('div', { className: 'week' }, btn('Ordner speichern', () => saveFolder(folder))));
   /* Reiter: je Zettelart die Zettel und ihre gesicherten PDFs. Die drei wichtigsten immer, alles andere nur, wenn etwas darin liegt. */
   const own = OWN.includes(folder), main = own ? [folder.slice(1)] : ['bau', 'woche', 'mass'];
   const pdfCard = f => el('div', { className: 'card' }, el('button', { className: 'open', onclick: () => pdfDialog(f) }, f.name + '.pdf', el('small', { textContent: 'gesichert am ' + deDay(new Date(f.made)) + (newerSheet(f) ? ' · Zettel danach geändert, bitte neu sichern' : '') })), iconBtn('down', () => withPdf(f, loadDown), f.name), iconBtn('mail', () => withPdf(f, mailDialog), f.name));
