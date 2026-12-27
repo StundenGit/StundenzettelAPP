@@ -52,6 +52,9 @@ header #title{flex:1;border-color:transparent;font-weight:600;padding:0 6px;text
 .page text{font-family:Helvetica,Arial,sans-serif;fill:#0b1470;white-space:pre;user-select:none;-webkit-user-select:none}
 .fld{cursor:pointer}.fld rect{fill:#1d2bd8;fill-opacity:.09}
 .fld.on rect{fill-opacity:.2;stroke:#1d2bd8;stroke-width:1.2}
+.pull{fill:#1d2bd8;fill-opacity:.25;stroke:#1d2bd8;stroke-width:1;stroke-dasharray:3 2;pointer-events:none}
+.page .fill{position:absolute;z-index:30;width:34px;height:34px;margin:-17px 0 0 -17px;padding:0;min-height:0;min-width:0;border:0;background:transparent;box-shadow:none;touch-action:none;cursor:ns-resize}
+.page .fill::after{content:'';position:absolute;inset:10px;border-radius:50%;background:#1d2bd8;border:2px solid #fff;box-shadow:0 0 3px #0006}
 .bad{fill:none;stroke:#e00000;stroke-width:.9;pointer-events:none}.ink{fill:none;stroke:#0b1470}
 .item{cursor:move;touch-action:none}.item .hit{fill:transparent}
 .item.on .hit{stroke:#1d2bd8;stroke-width:1;stroke-dasharray:3 2;fill:#1d2bd8;fill-opacity:.08}
@@ -142,3 +145,5 @@ dialog:has(.pages){width:min(900px,calc(100vw - 32px))}
 @media(max-width:759px){#editor>header{flex-wrap:wrap}#editor>header #title{order:1;flex:1 1 100%}#editor>header #down{margin-left:auto}}
 /* Im Projektordner am Telefon: der Projektname unter den Knöpfen statt dazwischen. */
 @media(max-width:759px){#work>header:has(#up:not([hidden])){flex-wrap:wrap}#work>header:has(#up:not([hidden])) #head{order:1;flex:1 1 100%}#work>header #up:not([hidden])~#add{margin-left:auto}}
+
+.remind{border:2px solid var(--accent);border-radius:14px;padding:12px 14px;margin-bottom:16px;background:var(--bar)}.remind p{margin:0 0 10px;font-weight:600}

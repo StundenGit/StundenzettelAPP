@@ -105,6 +105,44 @@ function drawMarks() {
     for (const f of cur.fields) if (f.page === n) p.svg.append(drawField(f));
     for (const i of cur.sheet.i) if (i.p === n) p.svg.append(drawItem(i));
   });
+  fillHandle();
+}
+/* Ausfüllen wie in Excel: am Punkt unter dem Feld nach unten ziehen, die Zeilen darunter bekommen denselben Inhalt. */
+function columnBelow(f) {
+  const out = []; let last = f;
+  for (const x of cur.fields.filter(x => x.page === f.page && x.kind === f.kind && !x.r && x.y > f.y + 1 && Math.abs(x.x - f.x) < 3 && Math.abs(x.w - f.w) < 3).sort((a, b) => a.y - b.y)) {
+    if (x.y - (last.y + last.h) > last.h) break;      // Lücke: die Tabelle ist zu Ende
+    out.push(x); last = x;
+  }
+  return out;
+}
+function fillHandle() {
+  for (const p of cur.pages) p.box?.querySelector('.fill')?.remove();
+  const f = sel?.f; if (!f || f.r || !['text', 'choice'].includes(f.kind) || !String(valueOf(f) || '').trim()) return;
+  const below = columnBelow(f); if (!below.length) return;
+  const p = cur.pages[f.page], h = el('button', { type: 'button', className: 'fill', ariaLabel: 'Nach unten ausfüllen: ziehen' });
+  h.style.left = (f.x + f.w) * p.scale + 'px'; h.style.top = (f.y + f.h) * p.scale + 'px';
+  h.onpointerdown = e => {
+    e.preventDefault(); e.stopPropagation(); let to = [], moved = false;
+    const v = $('view'), pop = $('cal'), mark = () => { for (const r of p.svg.querySelectorAll('.pull')) r.remove(); for (const x of to) p.svg.append(svg('rect', { class: 'pull', x: x.x, y: x.y, width: x.w, height: x.h })); };
+    const move = m => {
+      if (!moved && Math.abs(m.clientY - e.clientY) < 6) return;
+      moved = true; if (pop) pop.hidden = true;
+      const box = v.getBoundingClientRect(); if (m.clientY > box.bottom - 30) v.scrollTop += 12;
+      const y = (m.clientY - p.box.getBoundingClientRect().top) / p.scale; to = below.filter(x => x.y + x.h / 2 < y); mark();
+    };
+    const end = m => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+      touched = Date.now(); if (pop) pop.hidden = false;
+      if (m.type === 'pointercancel') { to = []; return mark(); }
+      if (!to.length) { mark(); if (!moved) toast('Den Punkt gedrückt halten und nach unten ziehen.'); return; }
+      const b = state(), value = valueOf(f);
+      for (const x of to) { cur.sheet.f[x.name] = value; if (cur.sheet.layout === 'aufmass') columnSum(x.name, cur.sheet.f); }
+      select(null); changed(b); drawMarks(); toast(`${to.length} ${to.length === 1 ? 'Zeile' : 'Zeilen'} ausgefüllt. Zurück geht es mit „Rückgängig“.`);
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  };
+  p.box.append(h);
 }
 function drawField(f) {
   const g = svg('g', { class: 'fld' + (sel?.f === f ? ' on' : ''), tabindex: 0, role: f.kind === 'check' || f.kind === 'radio' ? f.kind === 'check' ? 'checkbox' : 'radio' : 'button', 'aria-label': f.label }), v = valueOf(f);

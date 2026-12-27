@@ -59,7 +59,7 @@ function drawWork() {
   else if (tab !== 'mehr') { add.textContent = 'Neu'; add.onclick = () => newDialog(tab); }
   const box = $('list');
   if (!ready) return box.replaceChildren(el('p', { className: 'empty', textContent: 'Daten werden geladen …' }));
-  box.replaceChildren(...(tab === 'stunden' ? hoursView() : tab === 'projekte' ? folder ? folderView() : projectsView() : tab === 'mehr' ? settingsView() : sheetsView()));
+  box.replaceChildren(...(tab === 'stunden' ? [...backupHint(), ...hoursView()] : tab === 'projekte' ? folder ? folderView() : projectsView() : tab === 'mehr' ? settingsView() : sheetsView()));
 }
 
 /* ---------- Stunden ---------- */
@@ -158,10 +158,11 @@ async function keepName(name) {
   const old = people.find(p => sameName(p.name, name)); if (old) return old.name;
   const id = newId(); await store.put('people', id, { name }); if (!people.some(p => p.id === id)) people.push({ name, id }); return name;
 }
+const AWAY = ['Urlaub', 'Krank', 'Feiertag'];
 /* Als Mitfahrer: Baustelle frei eintragen und den bauleitenden Monteur wählen oder neu eintragen. */
 function ridePick(e) {
   /* Einmal eingetragene Baustellen und alle Projekte stehen zur Auswahl. */
-  const now = e?.boss ? place(e) : '', sites = [...projects.map(p => p.name), ...hours.map(h => h.site), now].filter(Boolean).sort((a, b) => a.localeCompare(b, 'de')).filter((n, i, all) => !i || !sameName(n, all[i - 1]));
+  const now = e?.boss ? place(e) : '', sites = [...projects.map(p => p.name), ...hours.map(h => h.site), now].filter(n => n && !AWAY.includes(n)).sort((a, b) => a.localeCompare(b, 'de')).filter((n, i, all) => !i || !sameName(n, all[i - 1]));
   const site = el('input', { id: 'h-site', value: now, placeholder: 'Name der Baustelle', ariaLabel: 'Name der Baustelle', autocomplete: 'off', hidden: sites.length > 0 });
   const pick = el('select', { id: 'h-site-pick', hidden: !sites.length }, el('option', { value: '', textContent: 'Baustelle auswählen' }), ...sites.map(n => el('option', { value: n, textContent: n })), el('option', { value: '+', textContent: 'Neue Baustelle …' }));
   pick.value = sites.find(n => sameName(n, now)) || '';
@@ -211,6 +212,9 @@ function hourDialog(e, day) {
   if (!ready) return;
   const input = (id, type, value, more = {}) => el('input', { id, type, value: value ?? '', ...more }), lab = (t, x) => el('label', {}, t, x);
   const d = input('h-day', 'date', e?.day || day), p = projectPick(e ? e.project : [...hours].sort((a, b) => b.made - a.made)[0]?.project), ride = input('h-ride', 'checkbox', 'x', { checked: !!e?.boss }), other = ridePick(e), who = peoplePick(e?.who);
+  /* Urlaub, Krank und Feiertag stehen mit in der Liste. Die Stunden trägt man selbst ein, auch halbe Tage. */
+  p.select.lastElementChild.before(...AWAY.map(n => el('option', { value: '!' + n, textContent: n })));
+  if (AWAY.includes(e?.site) && !e.boss) p.select.value = '!' + e.site;
   const swap = () => { p.box.hidden = who.box.hidden = ride.checked; other.box.hidden = !ride.checked; }; ride.onchange = swap; swap();
   const from = input('h-from', 'time', e?.from), to = input('h-to', 'time', e?.to), pause = el('select', { id: 'h-pause' }, ...[...new Set([...Array.from({ length: 25 }, (_, i) => i * 5), e?.pause || 0])].sort((a, b) => a - b).map(m => el('option', { value: m || '', textContent: m ? m + ' Min.' : 'keine' })));
   pause.value = e?.pause || '';
@@ -225,13 +229,15 @@ function hourDialog(e, day) {
     if (!(val > 0 && val <= 24)) return toast('Bitte Beginn und Ende oder die Stunden eintragen.');
     save.disabled = true;
     try {
-      const where = ride.checked ? await other.get() : { project: await p.get(), site: '', boss: '' }, mates = ride.checked ? '' : await who.get();
+      const away = !ride.checked && p.select.value[0] === '!' ? p.select.value.slice(1) : '';
+      const where = ride.checked ? await other.get() : { project: away ? '' : await p.get(), site: away, boss: '' }, mates = ride.checked || away ? '' : await who.get();
       await store.put('hours', e?.id || newId(), { day: d.value, ...where, who: mates, from: from.value, to: to.value, pause: +pause.value || 0, h: Math.round(val * 100) / 100, note: note.value.trim(), made: e?.made || Date.now() });
       weekStart = monday(fromIso(d.value)); $('dlg').close(); drawWork();
     } catch (err) { save.disabled = false; typeof err === 'string' ? toast(err) : nope(err); }
   }, { className: 'main' });
   const buttons = row(closeBtn(), save);
-  if (e) buttons.prepend(btn('Löschen', async () => { try { await store.del('hours', e.id); $('dlg').close(); } catch (x) { nope(x); } }));
+  if (e) buttons.prepend(btn('Löschen', () => dialog('Stunden löschen?', el('p', { textContent: `${deDay(fromIso(e.day))} · ${place(e)} · ${num(e.h)} Std.` }),
+    row(closeBtn(), btn('Löschen', async () => { try { await store.del('hours', e.id); $('dlg').close(); } catch (x) { nope(x); } }, { className: 'main' })))));
   dialog(e ? 'Stunden ändern' : 'Stunden eintragen', lab('Tag', d), el('label', { className: 'tick' }, ride, 'Mitfahrer'), p.box, other.box, who.box,
     el('div', { className: 'pair' }, lab('Beginn', from), lab('Ende', to), lab('Pause', pause)), lab('Stunden', h), lab('Tätigkeit (nur für dich, steht nicht auf dem Zettel)', note), buttons);
 }
@@ -306,7 +312,11 @@ function createDialog(t, opt = {}) {
   const auto = () => weekly ? `${KINDS.woche} KW ${week(fromIso(day.value))}` : autoName(kind, single ? client.value.trim() : p.name(), day.value);
   let own = false; const again = () => { if (!own && day.value) name.value = auto(); }; again();
   name.oninput = () => own = true; day.onchange = again; p.select.addEventListener('change', again); p.input.oninput = client.oninput = again;
+  /* Nachteinsätze gehen über Mitternacht. Dauert das länger als 12 Stunden (z. B. 22 bis 20 Uhr), ist es ein Vertipper: so etwas darf nicht zum Kunden. */
+  const overNight = () => { if (!times.length || !times[0].value || !times[1].value || times[1].value >= times[0].value) return 0; const m = t => t.split(':').reduce((a, b) => a * 60 + +b); return (m(times[1].value) + 1440 - m(times[0].value)) / 60; };
   const make = btn('Anlegen', async () => {
+    if (times.length && times[0].value && times[0].value === times[1].value) return toast('„Von“ und „Bis“ sind gleich.');
+    if (overNight() > 12) return toast(`Bitte die Uhrzeit prüfen: Das wären ${num(overNight())} Stunden.`, 8000);
     if (!day.value) return toast('Bitte ein Datum wählen.'); if (times.length && !times[0].value !== !times[1].value) return toast('Bitte bei der Uhrzeit „Von“ und „Bis“ eintragen.');
     make.disabled = true; const id = newId(); if (me) keepMe(me.value.trim());
     try {

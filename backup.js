@@ -64,7 +64,7 @@ async function backupNow(b) {
     const save = btn('ZIP speichern', async () => {
       try { await store.save(name, zip); } catch (e) { console.warn(e); if (e?.code !== 'declined') toast('Speichern geht in dieser Ansicht nicht. Öffne die App im Browser.'); return; }
       $('dlg').close(); toast('Das Backup wurde übergeben. Schau kurz nach, ob es im Ordner liegt.');
-      store.put('settings', 'backup', { at: Date.now() }).catch(e => console.warn(e));
+      store.put('settings', 'backup', { at: Date.now() }).then(drawWork).catch(e => console.warn(e));
     }, { className: 'main' });
     dialog('Backup ist fertig', el('p', { textContent: `${count === 1 ? '1 PDF' : count + ' PDFs'} in Ordnern sortiert, zusammen ${(zip.size / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB.` }),
       missing.length ? el('p', { textContent: 'Nicht enthalten, weil sie nicht geladen werden konnten: ' + missing.join(', ') }) : '', el('p', { textContent: 'Auf dem iPhone wählst du danach „In Dateien sichern“. Tippe die ZIP dort einmal an, dann wird daraus ein normaler Ordner.' }), row(closeBtn(), save));
@@ -144,6 +144,15 @@ function restoreDialog() {
     catch (e) { run.disabled = false; typeof e === 'string' ? toast(e) : (console.warn(e), toast('Das Backup konnte nicht ganz eingespielt werden. Versuche es noch einmal, Vorhandenes bleibt erhalten.', 9000)); }
   }, { className: 'main' });
   dialog('Backup einspielen', el('p', { textContent: 'Es wird nur ergänzt, was in der App fehlt. Vorhandene Einträge bleiben, wie sie sind.' }), el('label', {}, 'ZIP-Datei', pick), row(closeBtn(), run));
+}
+/* Einmal im Monat ans Sichern erinnern. „Später“ gibt eine Woche Ruhe. */
+function backupHint() {
+  const when = id => settings.find(x => x.id === id)?.at || 0, first = Math.min(...[...hours, ...sheets].map(x => x.made || Date.now())), day = 864e5;
+  const last = when('backup'), now = Date.now();
+  if (now - (last || first) < 30 * day || now - when('backup-later') < 7 * day || !(hours.length || sheets.length)) return [];
+  const go = btn('Jetzt sichern', () => backupNow(go), { className: 'main' });
+  return [el('div', { className: 'remind' }, el('p', { textContent: last ? `Zuletzt gesichert am ${deDay(new Date(last))}. Bitte sichere deine Daten wieder.` : 'Deine Daten sind noch nie gesichert worden.' }),
+    row(btn('Später', () => store.put('settings', 'backup-later', { at: Date.now() }).then(drawWork).catch(nope)), go))];
 }
 function backupView() {
   const at = settings.find(x => x.id === 'backup')?.at, zip = btn('Alles sichern', () => backupNow(zip));
