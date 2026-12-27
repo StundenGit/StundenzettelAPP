@@ -240,12 +240,12 @@ function createDialog(t, opt = {}) {
     if (!day.value) return toast('Bitte ein Datum wählen.'); if (times.length && !times[0].value !== !times[1].value) return toast('Bitte bei der Uhrzeit „Von“ und „Bis“ eintragen.');
     make.disabled = true; const id = newId(); if (me) keepMe(me.value.trim());
     try {
-      const proj = noProject(kind) ? '' : await p.get(), f = opt.copy ? { ...opt.copy.f } : t.layout ? prefillOwn(t.layout, kind, day.value, proj) : t.simple ? prefill(kind, day.value, proj) : {};
+      const proj = noProject(kind) ? '' : await p.get(), copy = opt.copy && copyOf(opt.copy, kind, day.value, proj), f = copy ? copy.f : t.layout ? prefillOwn(t.layout, kind, day.value, proj) : t.simple ? prefill(kind, day.value, proj) : {};
       if (single) Object.assign(f, { Anschrift: client.value.trim(), undefined: address.value.trim() }, !opt.copy && { DatumRow1: deDay(fromIso(day.value)) });
       if (times[0]?.value) Object.assign(f, { 'Baustelle FunktionRow6': 'Uhrzeit', MitarbeiterRow6: times.map(x => shortTime(x.value)).join('-') });
       else if (timed) f['Baustelle FunktionRow6'] = f.MitarbeiterRow6 = '';
       for (const [x, box] of flats) if (box.checked !== hasFlat(x)) for (const [k, v] of Object.entries(flatFields(x))) f[k] = box.checked ? v : '';
-      const s = { kind, project: proj, name: name.value.trim() || auto(), day: day.value, asset: t.asset, tplName: t.name, layout: t.layout || '', simple: !!t.simple, made: Date.now(), f, i: opt.copy ? structuredClone(opt.copy.i) : [] };
+      const s = { kind, project: proj, name: name.value.trim() || auto(), day: day.value, asset: t.asset, tplName: t.name, layout: t.layout || '', simple: !!t.simple, made: Date.now(), f, i: copy ? copy.i : [] };
       await store.put('sheets', id, s); if (!sheets.some(x => x.id === id)) sheets.push({ ...s, id });
       if (tab === 'stunden') tab = 'woche'; part = kind;
       openSheet(id);
@@ -317,11 +317,25 @@ function prefill(kind, day, proj) {
 /* Mitarbeiter bleibt leer, wenn man selbst der Monteur war; als Mitfahrer steht dort der Monteur.
    Die eigenen Vordrucke: Stunden-/Materialschein (Woche, Baustelle, Extra) und Aufmaßblatt.
    Beim Schein ist nur der Kopf je nach Art anders beschriftet. */
+const weekHead = mon => `Wochenzettel KW ${week(mon)}, ${deDay(mon).slice(0, 6)} bis ${deDay(plus(mon, 6))}`;
+/* Kopie eines Zettels: Datumsangaben wandern mit, der Kopf passt zur neuen Woche oder zum neuen Projekt. Unterschriften gelten nur für das Original. */
+function copyOf(old, kind, day, proj) {
+  const f = { ...old.f }, weekly = kind === 'woche', from = fromIso(old.day), to = fromIso(day), shift = Math.round(((weekly ? monday(to) : to) - (weekly ? monday(from) : from)) / 864e5);
+  for (const [k, v] of Object.entries(f)) {
+    const m = /^(DatumRow\d+|MengeRow\d+|Datum|Woche vom|bis)$/.test(k) && /^(\d\d)\.(\d\d)\.(\d{4})$/.exec(v);
+    if (m) f[k] = deDay(plus(new Date(+m[3], m[2] - 1, +m[1]), shift));
+  }
+  if (weekly && /^Wochenzettel KW /.test(f.Anschrift || '')) f.Anschrift = weekHead(monday(to));
+  const p = proj !== old.project && project(proj);
+  if (p && old.layout === 'aufmass') f.Bauvorhaben = [p.name, p.address].filter(Boolean).join(', ');
+  else if (p && old.layout && isJob(kind) && !noProject(kind)) Object.assign(f, headOf(kind, p));
+  return { f, i: structuredClone(old.i).filter(x => x.k !== 'sign') };
+}
 const headOf = (kind, p) => ({ Anschrift: p.client || p.name || '', ...(MARK[kind] && { Text4: MARK[kind] }), undefined: p.address || '', Text5: p.nr || '', 'Kilometer einfache Fahrt': p.km || '' });
 function prefillOwn(layout, kind, day, proj) {
   const p = project(proj) || {}, mon = monday(fromIso(day)), end = plus(mon, 6);
   if (layout === 'aufmass') return { Bauvorhaben: [p.name, p.address].filter(Boolean).join(', '), Seite: '1', Datum: deDay(fromIso(day)) };
-  const f = kind === 'woche' ? { Anschrift: `Wochenzettel KW ${week(mon)}, ${deDay(mon).slice(0, 6)} bis ${deDay(end)}`, undefined: myName }
+  const f = kind === 'woche' ? { Anschrift: weekHead(mon), undefined: myName }
     : headOf(kind, p);
   const from = isoDay(mon), to = isoDay(end);
   let l = hours.filter(e => e.day >= from && e.day <= to && (kind === 'woche' ? !proj || e.project === proj : kind === 'bau' && proj && e.project === proj))
@@ -340,6 +354,8 @@ function prefillOwn(layout, kind, day, proj) {
 /* Kundendienst, Notdienst und Urlaub haben ohne Projekt je einen eigenen Ordner: '-kunden', '-notdienst', '-urlaub'. */
 const OWN = Object.keys(KINDS).filter(noProject).map(k => NONE + k);
 const kindOfPdf = f => KINDS[f.kind] ? f.kind : kindOf(sheets.find(s => s.id === f.sheet) || {});
+/* Der Zettel, wenn er nach dem Sichern seiner neuesten PDF noch geändert wurde. */
+const newerSheet = f => { const s = sheets.find(s => s.id === f.sheet); return s?.edited > f.made && !files.some(x => x.sheet === f.sheet && x.made > f.made) ? s : null; };
 const folderOf = (proj, kind) => project(proj) ? proj : noProject(kind) ? NONE + kind : NONE;
 const folderName = id => project(id)?.name || (OWN.includes(id) ? TABS[id.slice(1)] : 'Ohne Projekt');
 const inFolder = (l, id) => l.filter(x => folderOf(x.project, l === files ? kindOfPdf(x) : l === hours ? '' : kindOf(x)) === id);
@@ -364,7 +380,7 @@ function folderView() {
   if (mine.length || pdfs.length) out.push(el('div', { className: 'week' }, btn('Ordner speichern', () => saveFolder(folder))));
   /* Reiter: je Zettelart die Zettel und ihre gesicherten PDFs. Die drei wichtigsten immer, alles andere nur, wenn etwas darin liegt. */
   const own = OWN.includes(folder), main = own ? [folder.slice(1)] : ['bau', 'woche', 'mass'];
-  const pdfCard = f => el('div', { className: 'card' }, el('button', { className: 'open', onclick: () => pdfDialog(f) }, f.name + '.pdf', el('small', { textContent: 'gesichert am ' + deDay(new Date(f.made)) })), iconBtn('down', () => withPdf(f, loadDown), f.name), iconBtn('mail', () => withPdf(f, mailDialog), f.name));
+  const pdfCard = f => el('div', { className: 'card' }, el('button', { className: 'open', onclick: () => pdfDialog(f) }, f.name + '.pdf', el('small', { textContent: 'gesichert am ' + deDay(new Date(f.made)) + (newerSheet(f) ? ' · Zettel danach geändert, bitte neu sichern' : '') })), iconBtn('down', () => withPdf(f, loadDown), f.name), iconBtn('mail', () => withPdf(f, mailDialog), f.name));
   const parts = [...main, ...Object.keys(KINDS).filter(k => !main.includes(k))].map(k => {
     const s = mine.filter(x => kindOf(x) === k), d = pdfs.filter(x => kindOfPdf(x) === k);
     return [k, TABS[k], s.length + d.length, () => [...s.map(x => sheetCard(x)), ...(d.length ? [el('h3', { textContent: 'Gesicherte PDFs' }), ...d.map(pdfCard)] : [])], main.includes(k)];

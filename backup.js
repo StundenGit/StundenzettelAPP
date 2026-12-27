@@ -30,6 +30,8 @@ async function readZip(b) {
 
 const safeName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/[. ]+$/, '').trim() || 'Ohne Name';
 let settings = [];
+/* Wurde der Zettel nach dem Sichern geändert, kommt sein neuer Stand nach draußen. */
+const fileBytes = f => { const s = newerSheet(f); return s ? sheetPdf(s) : store.read(f.asset); };
 async function sheetPdf(s) {
   const bytes = await store.read(s.asset), src = await readPdf(bytes), fields = [];
   try {
@@ -46,7 +48,7 @@ async function makeBackup() {
   /* Projekte/<Projekt>/<Zettelart>, dazu Kundendienst, Notdienst, Urlaub und was sonst kein Projekt hat je für sich. */
   const home = (x, kind) => project(x.project) ? ['Projekte', project(x.project).name, TABS[kind]] : [TABS[kind]];
   const open = sheets.filter(s => !files.some(f => f.sheet === s.id)), all = files.length + open.length; let done = 0; const step = () => toast(`Backup wird erstellt … ${++done} von ${all}`, 600000);
-  for (const f of files) { step(); try { blobs[f.asset] = add(home(f, kindOfPdf(f)), f.name, await store.read(f.asset)); } catch (e) { console.warn(e); missing.push(f.name); } }
+  for (const f of files) { step(); try { blobs[f.asset] = add(home(f, kindOfPdf(f)), f.name, await fileBytes(f)); } catch (e) { console.warn(e); missing.push(f.name); } }
   for (const s of open) { step(); try { add(home(s, kindOf(s)), s.name, await sheetPdf(s)); } catch (e) { console.warn(e); missing.push(s.name); } }
   for (const asset of new Set([...templates, ...sheets].map(x => x.asset))) {
     try { const bytes = await store.read(asset), path = `Daten/Vorlagen/${safeName(asset)}.pdf`; entries.push([path, bytes]); blobs[asset] = path; } catch (e) { console.warn(e); missing.push('Vorlage'); }
@@ -74,7 +76,7 @@ async function backupNow(b) {
 const unsaved = l => l.filter(s => !files.some(f => f.sheet === s.id));      // Zettel ohne gesicherte PDF
 function folderDocs(id) {
   const used = new Set(), name = t => { const base = safeName(t); let x = base, n = 2; while (used.has(x.toLowerCase())) x = `${base} (${n++})`; used.add(x.toLowerCase()); return x + '.pdf'; };
-  return [...content(files, id).map(f => ({ name: name(f.name), kind: kindOfPdf(f), get: () => store.read(f.asset) })), ...unsaved(content(sheets, id)).map(s => ({ name: name(s.name), kind: kindOf(s), get: () => sheetPdf(s) }))];
+  return [...content(files, id).map(f => ({ name: name(f.name), kind: kindOfPdf(f), get: () => fileBytes(f) })), ...unsaved(content(sheets, id)).map(s => ({ name: name(s.name), kind: kindOf(s), get: () => sheetPdf(s) }))];
 }
 const saveFailed = e => { console.warn(e); $('toast').hidden = true; if (e?.code !== 'declined') toast('Speichern geht in dieser Ansicht nicht. Öffne die App im Browser.'); };
 function saveFolder(id) {

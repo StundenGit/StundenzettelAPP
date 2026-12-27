@@ -24,7 +24,7 @@ const row = (...k) => el('div', { className: 'row' }, ...k);
 /* ---------- Speichern ---------- */
 function changed(remember) {
   if (remember) { undo.push(remember); if (undo.length > 60) undo.shift(); }
-  dirty = true; $('saved').textContent = 'Wird gespeichert …'; clearTimeout(timer); timer = setTimeout(flush, 700); drawTools();
+  dirty = true; cur.sheet.edited = Date.now(); $('saved').textContent = 'Wird gespeichert …'; clearTimeout(timer); timer = setTimeout(flush, 700); drawTools();
 }
 const state = () => JSON.stringify({ f: cur.sheet.f, i: cur.sheet.i });
 async function flush() {
