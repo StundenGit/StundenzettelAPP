@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>Stundenzettel</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stundenzettel">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1522a8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head><body class="menu">
+<aside aria-label="Bereiche">
+  <h1>Stundenzettel</h1>
+  <nav id="tabs"></nav>
+  <p id="where" role="status">Verbindung wird hergestellt …</p>
+</aside>
+<main id="work">
+  <header>
+    <button class="burger" aria-label="Bereiche zeigen"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <button id="up" hidden>Zurück</button>
+    <h2 id="head"></h2>
+    <button id="add" class="main"></button>
+  </header>
+  <div id="list"></div>
+</main>
+<main id="editor" hidden>
+  <header>
+    <button id="back" aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg><span>Zurück</span></button>
+    <input id="title" aria-label="Name des Zettels">
+    <span id="saved" role="status"></span>
+    <button id="down" class="icon" aria-label="PDF herunterladen" title="PDF herunterladen"></button>
+    <button id="mail" class="icon" aria-label="PDF per E-Mail senden" title="PDF per E-Mail senden"></button>
+    <button id="export" class="main"><span>PDF </span>sichern</button>
+  </header>
+  <div id="tools" class="bar"></div>
+  <form id="edit" class="bar" hidden></form>
+  <div id="view"></div>
+</main>
+<dialog id="dlg"></dialog>
+<p id="toast" role="status" hidden></p>
+<input id="file" type="file" accept="application/pdf,.pdf" hidden>
+<script src="lib/pdf.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
+<script src="store.js"></script>
+<script src="pdf.js"></script>
+<script src="lists.js"></script>
+<script src="backup.js"></script>
+<script src="web.js"></script>
+<script src="app.js"></script>
+</body></html>
