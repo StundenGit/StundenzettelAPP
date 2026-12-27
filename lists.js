@@ -12,6 +12,19 @@ const longTimes = s => { const m = /^(\d{1,2})(?::(\d\d))?-(\d{1,2})(?::(\d\d))?
 const flatFields = x => ({ ['MengeRow' + x.row]: '1', ['Text' + (x.row + 6)]: 'psch', ['Einheit Bezeichnung des Arbeitsvorganges bzw MaterialRow' + x.row]: x.text, ['EinzelpreisRow' + x.row]: x.price });
 const isJob = kind => kind === 'bau' || kind === 'kunden' || kind in MARK;
 const TABS = { stunden: 'Stunden', ...KINDS, urlaub: 'Urlaub', projekte: 'Projekte', mehr: 'Einstellungen' };
+/* Symbole der Bereiche links, 24 x 24. */
+const TAB_ICONS = {
+  stunden: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
+  woche: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>',
+  bau: '<path d="M3.5 17.5h17M5.5 17.5V15a6.5 6.5 0 0 1 13 0v2.5M10 9V6.5h4V9"/>',
+  extra: '<circle cx="11" cy="13" r="7.5"/><path d="M11 9v4l2.5 1.5M19 3v5M16.5 5.5h5"/>',
+  mass: '<path d="M3 15.5 15.5 3 21 8.5 8.5 21zM7 11.5l2 2M10 8.5l3 3M13 5.5l2 2"/>',
+  kunden: '<path d="M14.5 6.5a4 4 0 0 1 5-3l-2.5 2.7 1.8 1.8L21.5 5.5a4.5 4.5 0 0 1-6 5.5L8 19a2.2 2.2 0 0 1-3-3l8-7.5a4 4 0 0 1 1.5-2z"/>',
+  notdienst: '<path d="M13 3 5 13.5h6L10.5 21 19 10h-6z"/>',
+  urlaub: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
+  projekte: '<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
+  mehr: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
+};
 let tab = 'stunden', folder = null, part = '', weekStart = null, fileFor = {};
 const NONE = '-';                                  // Ordner für Zettel ohne Projekt
 
@@ -30,7 +43,8 @@ function go(t, f = null, p = '') { tab = t; folder = f; part = p; document.body.
 function drawWork() {
   $('tabs').replaceChildren(...Object.entries(TABS).map(([k, name]) => {
     const n = k === 'projekte' ? projects.length : k === 'stunden' || k === 'mehr' ? 0 : sheets.filter(s => kindOf(s) === k).length;
-    return el('button', { onclick: () => go(k), ariaCurrent: String(k === tab) }, name, n ? el('small', { textContent: n }) : '');
+    const b = el('button', { onclick: () => go(k), ariaCurrent: String(k === tab) }, el('span', { textContent: name }), n ? el('small', { textContent: n }) : '');
+    b.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${TAB_ICONS[k]}</svg>`); return b;
   }));
   if (folder && folder[0] !== NONE && ready && !project(folder)) folder = null;
   $('up').hidden = !folder; $('head').textContent = folder ? folderName(folder) : TABS[tab];
@@ -44,16 +58,26 @@ function drawWork() {
 }
 
 /* ---------- Stunden ---------- */
+/* Übersicht über der Woche: Summe und je Tag ein Balken. Ein Tipp auf den Balken springt zum Tag. */
+function weekChart(days, all) {
+  const sums = days.map(day => total(all.filter(e => e.day === day))), top = Math.max(10, ...sums), today = isoDay(new Date());
+  return el('div', { className: 'over' }, el('div', { className: 'tot' }, el('strong', { textContent: num(total(all)) }), el('span', { textContent: 'Stunden in dieser Woche' })),
+    el('div', { className: 'strip' }, ...sums.map((h, i) => {
+      const bar = el('i'); bar.style.height = Math.round(h / top * 64) + 'px';
+      const b = btn('', () => $('day-' + i).scrollIntoView({ block: 'start' }), { className: days[i] === today ? 'now' : '', ariaLabel: `Zu ${DAYS[i]} springen, ${num(h)} Stunden` });
+      b.append(el('small', { textContent: h ? num(h) : '' }), bar, el('span', { textContent: DAYS[i].slice(0, 2) })); return b;
+    })));
+}
 function hoursView() {
   weekStart ||= monday(new Date());
   const days = DAYS.map((_, i) => isoDay(plus(weekStart, i))), all = hours.filter(e => days.includes(e.day)), out = [];
   const step = n => { weekStart = plus(weekStart, n); drawWork(); };
   out.push(el('div', { className: 'week' }, btn('‹', () => step(-7), { ariaLabel: 'Vorige Woche' }),
     el('strong', { textContent: `KW ${week(weekStart)}, ${deDay(weekStart).slice(0, 6)} bis ${deDay(plus(weekStart, 6))}` }), btn('›', () => step(7), { ariaLabel: 'Nächste Woche' }),
-    btn('Heute', () => { weekStart = monday(new Date()); drawWork(); })));
+    btn('Heute', () => { weekStart = monday(new Date()); drawWork(); })), weekChart(days, all));
   days.forEach((day, i) => {
-    const list = all.filter(e => e.day === day).sort((a, b) => (a.from || '').localeCompare(b.from || '') || a.made - b.made), head = el('div', { className: 'day' }, el('h3', { textContent: `${DAYS[i]}, ${deDay(fromIso(day)).slice(0, 6)}` }));
-    if (list.length) head.append(el('span', { textContent: num(total(list)) + ' Std.' }));
+    const list = all.filter(e => e.day === day).sort((a, b) => (a.from || '').localeCompare(b.from || '') || a.made - b.made), head = el('div', { className: 'day', id: 'day-' + i }, el('h3', { textContent: `${DAYS[i]}, ${deDay(fromIso(day)).slice(0, 6)}` }));
+    if (list.length) list.length > 1 && head.append(el('span', { textContent: num(total(list)) + ' Std.' }));
     else {
       const last = hours.filter(e => e.day < day && e.day >= isoDay(plus(fromIso(day), -7))).sort(byDay)[0]?.day;
       if (last) head.append(btn('Wie ' + DAYS[(fromIso(last).getDay() + 6) % 7], () => copyDay(last, day), { title: 'Einträge vom ' + deDay(fromIso(last)) + ' übernehmen' }));
@@ -348,6 +372,30 @@ function prefillOwn(layout, kind, day, proj) {
   const split = layout === 'schein2';      // eigener Wochenzettel-Vordruck: rechts neben der Bezeichnung ist Platz für den Monteur
   l.slice(6, rows).forEach((e, n) => Object.assign(f, { ['MengeRow' + (n + 1)]: deDay(fromIso(e.day)), ['Einheit Bezeichnung des Arbeitsvorganges bzw MaterialRow' + (n + 1)]: split ? e.what : [e.what, ...e.who].filter(Boolean).join(', '), ...(split && { ['MitarbeiterMaterialRow' + (n + 1)]: e.who.join(', ') }), ['EinzelpreisRow' + (n + 1)]: num(e.h) }));
   return f;
+}
+
+/* Stunden nach dem Anlegen geändert: die Stundenzeilen des offenen Zettels neu schreiben, alles andere bleibt.
+   Beim Wochenzettel gehören dazu auch die Zeilen mit Datum in der Materialtabelle. */
+const hasHours = s => !!s.layout && (kindOf(s) === 'woche' || kindOf(s) === 'bau' && !!project(s.project));
+function freshHours(s) {
+  const kind = kindOf(s), next = prefillOwn(s.layout, kind, s.day, s.project), f = { ...s.f }, mat = 'Einheit Bezeichnung des Arbeitsvorganges bzw MaterialRow';
+  if (!next.DatumRow1) return null;
+  const top = n => ['DatumRow', 'Baustelle FunktionRow', 'MitarbeiterRow', 'StdRow'].map(k => k + n), low = n => ['MengeRow', mat, 'MitarbeiterMaterialRow', 'EinzelpreisRow'].map(k => k + n), used = [];
+  for (let n = 1; n <= 6; n++) {
+    /* Funktion und Mitarbeiter stehen beim Baustellenzettel nicht in den Stunden, die Eingaben zum selben Tag bleiben. */
+    if (kind === 'bau' && next['DatumRow' + n]) for (let m = 1; m <= 6; m++) if (s.f['DatumRow' + m] === next['DatumRow' + n] && !used.includes(m)) {
+      used.push(m); for (const k of ['Baustelle FunktionRow', 'MitarbeiterRow']) next[k + n] ||= s.f[k + m] || ''; break;
+    }
+    for (const k of top(n)) f[k] = next[k] || '';
+  }
+  if (kind === 'woche') for (let n = 1; n <= 18; n++) if (next['MengeRow' + n] || /^\d\d\.\d\d\.\d{4}$/.test(s.f['MengeRow' + n] || '')) for (const k of low(n)) f[k] = next[k] || '';
+  return f;
+}
+function refreshHours() {
+  select(null); const s = cur.sheet, f = freshHours(s); if (!f) return toast('Für diese Woche sind keine Stunden eingetragen. Der Zettel bleibt, wie er ist.');
+  if ([...new Set([...Object.keys(f), ...Object.keys(s.f)])].every(k => (f[k] ?? '') === (s.f[k] ?? ''))) return toast('Die Stunden auf dem Zettel sind schon aktuell.');
+  dialog('Stunden neu übernehmen?', el('p', { textContent: 'Die Zeilen mit Datum und Stunden werden aus deinen eingetragenen Stunden neu geschrieben. Was du dort von Hand geändert hast, wird ersetzt. Alles andere bleibt, und mit „Rückgängig“ kommst du zurück.' }),
+    row(closeBtn(), btn('Übernehmen', () => { $('dlg').close(); const b = state(); s.f = f; changed(b); drawMarks(); toast('Stunden übernommen.'); }, { className: 'main' })));
 }
 
 /* ---------- Projekte ---------- */

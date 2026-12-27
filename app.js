@@ -173,7 +173,7 @@ function drawTools() {
   const b = (text, on, more = {}) => el('button', { type: 'button', textContent: text, onclick: on, ...more });
   const t = (text, k) => b(text, () => pick(k), { ariaPressed: String(tool === k) });
   // Text, Datum und Haken nur bei PDFs ohne Felder, sonst tippt man direkt in die Felder.
-  $('tools').replaceChildren(...(cur.fields.length ? [] : [t('Text', 'text'), t('Datum', 'date'), t('Haken', 'check')]), t('Unterschrift', 'sign'),
+  $('tools').replaceChildren(...(cur.fields.length ? [] : [t('Text', 'text'), t('Datum', 'date'), t('Haken', 'check')]), t('Unterschrift', 'sign'), ...(hasHours(cur.sheet) ? [b('Stunden neu übernehmen', refreshHours)] : []),
     b('Rückgängig', () => { const s = undo.pop(); if (!s) return; Object.assign(cur.sheet, JSON.parse(s)); $('title').value = cur.sheet.name; sel = null; drawEdit(); changed(); drawMarks(); }, { disabled: !undo.length }),
     b('−', () => zoom(1 / 1.4), { ariaLabel: 'Verkleinern' }), b('+', () => zoom(1.4), { ariaLabel: 'Vergrößern' }));
 }
@@ -404,10 +404,12 @@ function mailDialog(name, bytes) {
   const link = el('a', { className: 'button', textContent: 'E-Mail öffnen', target: '_blank', rel: 'noopener' });
   const set = () => link.href = `mailto:${encodeURIComponent(to.value.trim()).replace(/%40/g, '@')}?subject=${encodeURIComponent(subject.value)}&body=${encodeURIComponent('Hallo,\r\n\r\nanbei ' + name + ' als PDF.\r\n')}`;
   to.oninput = subject.oninput = set; set();
-  link.onclick = () => { const t = to.value.trim(); if (t && t !== mailTo && !mailFixed) { mailTo = t; store.put('settings', 'mail', { to: t }).catch(e => console.warn(e)); } };
-  const load = btn('PDF laden', () => loadDown(name, bytes), { className: 'main' }); load.prepend(icon('down')); link.prepend(icon('mail'));
+  /* Am Computer lädt derselbe Klick die PDF, sie muss dann nur noch in die Mail gezogen werden. */
+  const touchy = matchMedia('(pointer:coarse)').matches; let loaded = false; if (!touchy) link.textContent = 'PDF laden und E-Mail öffnen';
+  link.onclick = () => { if (!touchy && !loaded) { loaded = true; loadDown(name, bytes); } const t = to.value.trim(); if (t && t !== mailTo && !mailFixed) { mailTo = t; store.put('settings', 'mail', { to: t }).catch(e => console.warn(e)); } };
+  const load = btn('PDF laden', () => { loaded = true; loadDown(name, bytes); }, { className: 'main' }); load.prepend(icon('down')); link.prepend(icon('mail'));
   dialog('Per E-Mail senden', el('label', {}, 'An', to), el('label', {}, 'Betreff', subject),
-    el('p', { textContent: 'iPhone und iPad: Tippe auf „PDF laden“ und wähle im Teilen-Menü Mail. Die PDF hängt dann schon an.' }), el('p', { textContent: 'Computer: Lade die PDF, öffne dann die E-Mail und zieh die PDF als Anhang hinein.' }),
+    el('p', { textContent: touchy ? 'Tippe auf „PDF laden“ und wähle im Teilen-Menü Mail. Die PDF hängt dann schon an. „E-Mail öffnen“ öffnet nur eine leere Mail ohne PDF.' : 'Die PDF landet im Download-Ordner, und die E-Mail geht auf. Zieh die PDF dann von dort in die E-Mail. Von allein anhängen kann der Browser sie nicht.' }),
     row(closeBtn('Schließen'), link, load));
 }
 /* Gibt es den Namen im Ordner schon, entscheidet der Nutzer: überschreiben oder umbenennen. */
