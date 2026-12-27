@@ -49,7 +49,7 @@ header #title{flex:1;border-color:transparent;font-weight:600;padding:0 6px;text
 .page text{font-family:Helvetica,Arial,sans-serif;fill:#0b1470;white-space:pre;user-select:none;-webkit-user-select:none}
 .fld{cursor:pointer}.fld rect{fill:#1d2bd8;fill-opacity:.09}
 .fld.on rect{fill-opacity:.2;stroke:#1d2bd8;stroke-width:1.2}
-.ink{fill:none;stroke:#0b1470}
+.bad{fill:none;stroke:#e00000;stroke-width:.9;pointer-events:none}.ink{fill:none;stroke:#0b1470}
 .item{cursor:move;touch-action:none}.item .hit{fill:transparent}
 .item.on .hit{stroke:#1d2bd8;stroke-width:1;stroke-dasharray:3 2;fill:#1d2bd8;fill-opacity:.08}
 #head{flex:1;margin:0;font-size:22px;line-height:1.1;overflow-wrap:anywhere}

@@ -70,7 +70,9 @@ async function openSheet(id) {
   if (nr !== openNr) return src.destroy();
   cur?.src.destroy(); cur = { sheet, bytes, src, fields, pages, zoom: 1 }; undo = []; tool = null; dirty = false;
   for (const x of ['tools', 'down', 'mail', 'export']) $(x).hidden = false; $('title').disabled = false;
-  $('title').value = sheet.name; $('saved').textContent = ''; drawTools(); await layout();
+  $('title').value = sheet.name; $('saved').textContent = ''; drawTools();
+  if (!speller.on && fields.some(isProse)) speller.load().then(() => { allowWords(); drawMarks(); if (isProse(sel?.f)) drawCal(); }).catch(e => console.warn(e));
+  await layout();
   if (fields.some(f => f.calc)) toast('Diese PDF rechnet Summen sonst selbst aus. Hier trägst du sie bitte von Hand ein.', 8000);
 }
 
@@ -113,11 +115,42 @@ function drawField(f) {
   } else if (f.kind !== 'sign') {
     const shown = f.kind === 'choice' ? f.options.find(o => o.exportValue === v)?.displayValue ?? v : v;
     for (const l of fieldText(f, shown)) { const t = svg('text', { x: l.x, y: l.y, 'font-size': l.s }); t.textContent = l.t; g.append(t); }
+    if (isProse(f)) g.append(...waves(f, shown));
   }
   if (f.r) g.setAttribute('transform', `translate(${f.ox} ${f.oy}) rotate(${-f.r})`);
   const act = e => { if (tool) return; e.stopPropagation(); tapField(f); };
   g.addEventListener('click', act); g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(e); } });
   return g;
+}
+/* ---------- Rechtschreibung ---------- */
+/* Geprüft wird, wo man Sätze schreibt, also nicht bei Namen, Daten, Baustellen und Zahlen. */
+const isProse = f => f?.kind === 'text' && !f.later && (/^(Bezeichnung \d+|Raum\/Stromkreis \d+)$/.test(f.label) || !cur?.sheet.layout && /arbeit|bemerk|material|tätig|grund/i.test(f.name) && !/mitarbeiter/i.test(f.name));
+let ownWords = [];
+const allowWords = () => speller.allow([...ownWords, myName, ...people.map(p => p.name), ...projects.flatMap(p => [p.name, p.client || '', p.address || ''])]);
+/* Das Wort, das gerade getippt wird, ist noch nicht falsch. */
+const typingAt = f => { const v = $('value'); return sel?.f === f && v && document.activeElement === v ? v.selectionStart : -1; };
+function waves(f, text) {
+  const now = typingAt(f), out = []; let from = 0;
+  for (const l of fieldText(f, text)) {
+    const start = Math.max(from, String(text).indexOf(l.t, from)); from = start + l.t.length; ruler.font = l.s + 'px Helvetica,Arial,sans-serif';
+    for (const { w, at } of speller.check(l.t, now < 0 ? -1 : now - start)) {
+      const x = l.x + ruler.measureText(l.t.slice(0, at)).width, end = x + ruler.measureText(w).width, y = l.y + l.s * .2; let d = `M${x} ${y}`;
+      for (let i = 1; x + i * 1.5 < end + 1; i++) d += `L${x + i * 1.5} ${y + (i % 2 ? 1.3 : 0)}`;
+      out.push(svg('path', { class: 'bad', d }));
+    }
+  }
+  return out;
+}
+/* Vorschläge am Feld: antippen verbessert das Wort, "stimmt so" merkt es sich. */
+function drawFixes(f) {
+  const text = String(valueOf(f) || ''), bad = speller.check(text, typingAt(f)); if (!bad.length) return;
+  const { w, at } = bad[0], done = () => { const v = $('value'); if (v) v.value = valueOf(f); drawMarks(); drawCal(); };
+  const put = t => { const b = state(); cur.sheet.f[f.name] = text.slice(0, at) + t + text.slice(at + w.length); changed(b); done(); }, ideas = speller.suggest(w);
+  placePop(el('div', { id: 'cal' }, el('p', { textContent: `„${w}“ ist vielleicht falsch geschrieben.` + (bad.length > 1 ? ` Noch ${bad.length - 1} weitere.` : '') }),
+    el('div', { className: 'names' }, ...ideas.map(t => btn(t, () => put(t))), ...(ideas.length ? [] : [el('p', { textContent: 'Kein Vorschlag gefunden.' })])),
+    el('div', { className: 'top' }, btn('Stimmt so', () => {
+      if (!ownWords.some(x => sameName(x, w))) ownWords = [...ownWords, w]; allowWords(); done(); store.put('settings', 'words', { list: ownWords }).catch(nope);
+    }), btn('Fertig', () => select(null)))), f);
 }
 function tapField(f) {
   if (f.kind === 'sign') return signField(f);
@@ -207,6 +240,7 @@ function drawCal() {
   $('cal')?.remove(); const f = sel?.f; if (!cur || !f) return;
   if (isRole(f)) return drawRoles(f);
   if (isSite(f) || isStaff(f) || isHead(f)) return drawChoice(f);
+  if (isProse(f)) return drawFixes(f);
   if (!isDate(f)) return;
   const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?$/.exec(String(valueOf(f)).trim()), base = fromIso(cur.sheet.day);
   const value = m ? new Date(m[3] ? +m[3] + (m[3].length === 2 ? 2000 : 0) : base.getFullYear(), m[2] - 1, +m[1]) : null;
@@ -314,7 +348,7 @@ function drawEdit() {
     const f = sel.f;
     if (f.kind === 'choice') { inp = el('select', {}, el('option', { value: '', textContent: '' }), ...f.options.map(o => el('option', { value: o.exportValue, textContent: o.displayValue }))); inp.value = valueOf(f); }
     else { inp = el(f.multi ? 'textarea' : 'input', { value: valueOf(f), autocomplete: 'off' }); if (f.max && !isLine(f)) inp.maxLength = f.max; }
-    inp.id = 'value'; inp.oninput = () => { cur.sheet.f[f.name] = inp.value; if (cur.sheet.layout === 'aufmass') columnSum(f.name, cur.sheet.f); const on = flow(f, inp); touch(); if (on) { goField(on); const v = $('value'); v.setSelectionRange(v.value.length, v.value.length); return; } if (isDate(f) || isSite(f) || isStaff(f) || isHead(f)) { calMonth = null; drawCal(); } };
+    inp.id = 'value'; inp.oninput = () => { cur.sheet.f[f.name] = inp.value; if (cur.sheet.layout === 'aufmass') columnSum(f.name, cur.sheet.f); const on = flow(f, inp); touch(); if (on) { goField(on); const v = $('value'); v.setSelectionRange(v.value.length, v.value.length); return; } if (isDate(f) || isSite(f) || isStaff(f) || isHead(f) || isProse(f)) { calMonth = null; drawCal(); } };
     const next = neighbour(f, 1);
     bar.append(el('label', { htmlFor: 'value', textContent: f.label, title: f.label }), inp);
     if (next) bar.append(el('button', { className: 'main', textContent: 'Weiter' }));
@@ -329,7 +363,7 @@ function drawEdit() {
     bar.onsubmit = e => { e.preventDefault(); select(null); };
   }
   if (inp) {      // Rechtschreibprüfung des Geräts auf Deutsch, nicht bei Datum, Namen und Projekten
-    const f = sel.f; inp.lang = 'de'; inp.spellcheck = !(f && (isDate(f) || isSite(f) || isStaff(f) || isHead(f)));
+    const f = sel.f; inp.lang = 'de'; inp.spellcheck = !(f && (isProse(f) && speller.on || isDate(f) || isSite(f) || isStaff(f) || isHead(f)));
   }
   bar.append(b('Fertig', () => select(null))); bar.scrollLeft = 0;
   if (sel.f && $('c-search')) { if (!touchy) $('c-search').focus({ preventScroll: true }); }
@@ -398,19 +432,21 @@ const ICONS = { down: 'M12 4v11M7 11l5 5 5-5M5 20h14', mail: 'M3 6h18v12H3zM3 7l
 const icon = k => { const s = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s.append(svg('path', { d: ICONS[k] })); return s; };
 $('down').append(icon('down')); $('mail').append(icon('mail'));
 $('down').onclick = () => currentPdf(loadDown); $('mail').onclick = () => currentPdf(mailDialog);
-/* Die Seite darf selbst keine Mail mit Anhang öffnen: erst PDF laden oder teilen, dann Mail öffnen. */
+/* Die Seite darf selbst keine Mail mit Anhang öffnen. Handy und Tablet: dasselbe Menü wie beim Laden, Mail hängt die PDF dort an.
+   Computer: PDF laden und E-Mail öffnen in einem Klick; nur ohne bekannte Adresse wird einmal danach gefragt. */
 function mailDialog(name, bytes) {
-  const to = el('input', { id: 'm-to', type: 'email', value: mailTo, autocomplete: 'email', placeholder: 'name@firma.de' }), subject = el('input', { id: 'm-subject', value: name });
-  const link = el('a', { className: 'button', textContent: 'E-Mail öffnen', target: '_blank', rel: 'noopener' });
-  const set = () => link.href = `mailto:${encodeURIComponent(to.value.trim()).replace(/%40/g, '@')}?subject=${encodeURIComponent(subject.value)}&body=${encodeURIComponent('Hallo,\r\n\r\nanbei ' + name + ' als PDF.\r\n')}`;
-  to.oninput = subject.oninput = set; set();
-  /* Am Computer lädt derselbe Klick die PDF, sie muss dann nur noch in die Mail gezogen werden. */
-  const touchy = matchMedia('(pointer:coarse)').matches; let loaded = false; if (!touchy) link.textContent = 'PDF laden und E-Mail öffnen';
-  link.onclick = () => { if (!touchy && !loaded) { loaded = true; loadDown(name, bytes); } const t = to.value.trim(); if (t && t !== mailTo && !mailFixed) { mailTo = t; store.put('settings', 'mail', { to: t }).catch(e => console.warn(e)); } };
-  const load = btn('PDF laden', () => { loaded = true; loadDown(name, bytes); }, { className: 'main' }); load.prepend(icon('down')); link.prepend(icon('mail'));
-  dialog('Per E-Mail senden', el('label', {}, 'An', to), el('label', {}, 'Betreff', subject),
-    el('p', { textContent: touchy ? 'Tippe auf „PDF laden“ und wähle im Teilen-Menü Mail. Die PDF hängt dann schon an. „E-Mail öffnen“ öffnet nur eine leere Mail ohne PDF.' : 'Die PDF landet im Download-Ordner, und die E-Mail geht auf. Zieh die PDF dann von dort in die E-Mail. Von allein anhängen kann der Browser sie nicht.' }),
-    row(closeBtn('Schließen'), link, load));
+  if (matchMedia('(pointer:coarse)').matches) { toast('Wähle im Menü „Mail“. Die PDF hängt dann schon an.', 6000); return loadDown(name, bytes); }
+  if (mailTo) return openMail(mailTo, name, bytes);
+  const to = el('input', { id: 'm-to', type: 'email', autocomplete: 'email', placeholder: 'name@firma.de' });
+  dialog('An welche Adresse?', el('label', {}, 'E-Mail-Adresse', to), el('p', { textContent: 'Die App merkt sich die Adresse. Ändern kannst du sie in den Einstellungen.' }), row(closeBtn(), btn('E-Mail öffnen', () => {
+    const t = to.value.trim(); if (!t || !to.checkValidity()) return toast('Bitte eine richtige E-Mail-Adresse eintragen.');
+    mailTo = t; mailFixed = true; store.put('settings', 'mail', { to: t, fixed: true }).catch(e => console.warn(e)); $('dlg').close(); openMail(t, name, bytes);
+  }, { className: 'main' })));
+}
+function openMail(to, name, bytes) {
+  const link = el('a', { target: '_blank', rel: 'noopener', href: `mailto:${encodeURIComponent(to).replace(/%40/g, '@')}?subject=${encodeURIComponent(name)}&body=${encodeURIComponent('Hallo,\r\n\r\nanbei ' + name + ' als PDF.\r\n')}` });
+  document.body.append(link); link.click(); link.remove(); loadDown(name, bytes);
+  toast('Die PDF liegt im Download-Ordner. Zieh sie von dort in die E-Mail.', 9000);
 }
 /* Gibt es den Namen im Ordner schon, entscheidet der Nutzer: überschreiben oder umbenennen. */
 function askName(proj) {
@@ -456,10 +492,11 @@ async function start(kept) {
   const loaded = new Set();
   const take = {
     templates: l => templates = l, projects: l => projects = l, hours: l => hours = l, people: l => people = l, files: l => files = l, sheets: l => sheets = l,
-    settings: l => { settings = l; const s = l.find(x => x.id === 'signature'); if (s) signature = { d: s.d, w: s.w, h: s.h }; const m = l.find(x => x.id === 'mail'); mailTo = m?.to ?? mailTo; mailFixed = !!m?.fixed; myName = l.find(x => x.id === 'me')?.name || myName; }
+    settings: l => { settings = l; const s = l.find(x => x.id === 'signature'); if (s) signature = { d: s.d, w: s.w, h: s.h }; const m = l.find(x => x.id === 'mail'); mailTo = m?.to ?? mailTo; mailFixed = !!m?.fixed; myName = l.find(x => x.id === 'me')?.name || myName; ownWords = l.find(x => x.id === 'words')?.list || []; }
   };
   for (const col in take) store.watch(col, (l, cached) => {
     take[col](l); if (!cached) loaded.add(col);
+    if (speller.on && ['settings', 'people', 'projects'].includes(col)) { allowWords(); if (cur) drawMarks(); }
     if (!ready && loaded.size === Object.keys(take).length) {
       ready = true; clearTimeout(slow); $('where').textContent = store.cloud ? 'Gespeichert in deinem Claude-Konto' : 'Gespeichert nur auf diesem Gerät';
       const w = kept?.work;

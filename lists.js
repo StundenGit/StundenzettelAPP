@@ -419,7 +419,11 @@ function projectsView() {
 }
 /* Alles, was ein Ordner zeigt. Ein Wochenzettel gehört zu mehreren Projekten: Er steht in jedem Ordner, dessen Baustelle darin vorkommt. */
 function content(l, id) {
-  const site = project(id)?.name, onWeek = s => !!s && !!site && kindOf(s) === 'woche' && Object.entries(s.f || {}).some(([k, v]) => /^(Baustelle Funktion|Einheit Bezeichnung)/.test(k) && typeof v === 'string' && v.split(/[,/]/).some(t => sameName(t.trim(), site)));
+  /* Der Name steht allein, mit Stunden ("Haus 4,00 / Hof 2,00") oder vor dem Monteur. Er darf selbst Komma und Schrägstrich enthalten.
+     aka: frühere Namen eines umbenannten Projekts, damit alte Wochenzettel im Ordner bleiben. */
+  const p = project(id), names = p ? [p.name, ...(p.aka || [])].map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') : '';
+  const named = p && new RegExp(`(^|[,/] )(${names})(?=$| \\d+,\\d\\d($| /)|, | / )`, 'i');
+  const onWeek = s => !!s && !!named && kindOf(s) === 'woche' && Object.entries(s.f || {}).some(([k, v]) => /^(Baustelle Funktion|Einheit Bezeichnung)/.test(k) && typeof v === 'string' && named.test(v.trim()));
   return [...new Set([...inFolder(l, id), ...l.filter(x => onWeek(l === files ? sheets.find(s => s.id === x.sheet) : x))])].sort(byDay);
 }
 function folderView() {
@@ -445,14 +449,17 @@ function projectDialog(p) {
   const save = btn('Speichern', async () => {
     const n = name.value.trim(); if (!n) return toast('Bitte einen Namen eintragen.');
     if (projects.some(x => x.id !== p?.id && x.name.toLowerCase() === n.toLowerCase())) return toast('Dieses Projekt gibt es schon.');
-    save.disabled = true; const { id, ...d } = p || {};
+    save.disabled = true; const { id, ...d } = p || {}; if (p && !sameName(p.name, n)) d.aka = [...new Set([...(d.aka || []), p.name])].filter(x => !sameName(x, n));
     try { await store.put('projects', id || newId(), { made: Date.now(), ...d, name: n, ...Object.fromEntries(more.map(([k, , x]) => [k, x.value.trim()])) }); $('dlg').close(); } catch (e) { save.disabled = false; nope(e); }
   }, { className: 'main' });
   dialog(p ? 'Projekt bearbeiten' : 'Neues Projekt', el('label', {}, 'Name der Baustelle', name), ...more.map(([, t, x]) => el('label', {}, t, x)), row(closeBtn(), save)); name.focus();
 }
 function dropProject(p) {
   dialog('„' + p.name + '“ löschen?', el('p', { textContent: 'Nur der Ordner wird gelöscht. Seine Zettel, PDFs und Stunden bleiben und stehen dann unter „Ohne Projekt“.' }),
-    row(closeBtn(), btn('Löschen', async () => { try { await store.del('projects', p.id); $('dlg').close(); } catch (e) { nope(e); } }, { className: 'main' })));
+    row(closeBtn(), btn('Löschen', async () => { try {
+      /* Die Stunden behalten den Namen der Baustelle. */
+      for (const { id, ...d } of hours.filter(e => e.project === p.id)) await store.put('hours', id, { ...d, site: p.name });
+      await store.del('projects', p.id); $('dlg').close(); } catch (e) { nope(e); } }, { className: 'main' })));
 }
 async function withPdf(f, use) { try { use(f.name, await store.read(f.asset)); } catch (e) { console.warn(e); toast('Die PDF konnte nicht geladen werden.'); } }
 /* Gesicherte PDF ansehen, laden oder löschen. */
@@ -477,6 +484,8 @@ function settingsView() {
   const keep = async (id, data) => { try { await store.put('settings', id, data); toast('Gespeichert.'); } catch (e) { nope(e); } };
   name.onchange = () => { myName = name.value.trim(); keep('me', { name: myName }); };
   mail.onchange = () => { const t = mail.value.trim(); if (t && !mail.checkValidity()) return toast('Diese E-Mail-Adresse stimmt nicht.'); mailTo = t; mailFixed = !!t; keep('mail', { to: t, fixed: mailFixed }); };
+  const words = el('input', { id: 's-words', value: ownWords.join(', '), autocomplete: 'off', placeholder: 'z. B. Wago, Unterputz' });
+  words.onchange = () => { ownWords = splitNames(words.value); allowWords(); keep('words', { list: ownWords }); };
   const fresh = el('input', { id: 's-person', autocomplete: 'off', placeholder: 'Name', ariaLabel: 'Name des neuen Mitarbeiters' });
   const add = async e => {
     e.preventDefault(); const n = fresh.value.replace(/,/g, ' ').trim(); if (!n) return toast('Bitte einen Namen eintragen.');
@@ -486,7 +495,7 @@ function settingsView() {
   const list = [...people].sort((x, y) => x.name.localeCompare(y.name, 'de')).map(p => el('div', { className: 'card' }, el('span', { className: 'who', textContent: p.name }), btn('Ändern', () => personDialog(p), { ariaLabel: p.name + ' ändern' }), btn('Löschen', async () => {
     try { await store.del('people', p.id); people = people.filter(x => x.id !== p.id); drawWork(); toast(`„${p.name}“ ist aus der Liste gelöscht. Vorhandene Zettel bleiben.`); } catch (e) { nope(e); }
   }, { ariaLabel: p.name + ' löschen' })));
-  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht beim Senden schon drin)', mail)), el('h3', { textContent: 'Mitarbeiter' }),
+  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words)), el('h3', { textContent: 'Mitarbeiter' }),
     el('form', { className: 'week', onsubmit: add }, fresh, el('button', { className: 'main', textContent: 'Hinzufügen' })), ...(list.length ? list : [el('p', { className: 'empty', textContent: 'Noch keine Mitarbeiter gespeichert.' })]), ...backupView()];
 }
 function personDialog(p) {
