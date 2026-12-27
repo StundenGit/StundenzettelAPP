@@ -13,6 +13,7 @@ function fieldLines(f, text) {
   });
 }
 
+const LOW = ['Anschrift', 'undefined', 'Text4', 'Kilometer einfache Fahrt'];
 async function pageFields(page, vp, nr, layout) {
   if (layout === 'aufmass') return nr ? [] : aufmassFields();
   const out = [];
@@ -33,6 +34,8 @@ async function pageFields(page, vp, nr, layout) {
     });
   }
   out.sort((a, b) => Math.abs(a.y - b.y) > 5 ? a.y - b.y : a.x - b.x);
+  /* Kopfzeilen des Scheins (Kunde, Anschrift, Zusatz, Kilometer) sitzen unten auf der Linie, etwas größer. */
+  if (layout) for (const f of out) if (f.kind === 'text' && LOW.includes(f.name)) { f.low = true; f.multi = false; f.size = 11; }
   if (out.some(f => f.name === 'Baustelle FunktionRow1')) for (const f of out) f.label = scheinLabel(f.name);
   out.filter(f => f.kind === 'sign').forEach((f, n) => { f.other = n > 0; });   // erste Unterschrift: eigene, weitere: Kunde
   return out;
@@ -99,7 +102,7 @@ function fieldText(f, v) {
   const s = fitSize(f, v);
   return fieldLines(f, v).map((t, n) => {
     ruler.font = s + 'px Helvetica,Arial,sans-serif'; const w = ruler.measureText(t).width;
-    return { t, s, x: f.align === 1 ? f.x + (f.w - w) / 2 : f.align === 2 ? f.x + f.w - w - 2 : f.x + 2, y: (f.multi ? f.y + s : f.y + f.h / 2 + s * .35) + n * s * 1.15 };
+    return { t, s, x: f.align === 1 ? f.x + (f.w - w) / 2 : f.align === 2 ? f.x + f.w - w - 2 : f.x + 2, y: (f.multi ? f.y + s : f.low ? f.y + f.h - 3 : f.y + f.h / 2 + s * .35) + n * s * 1.15 };
   });
 }
 function fieldItems(f, v) {
@@ -127,6 +130,7 @@ async function fillPdf(bytes, src, fields, values, items, flatten) {
       if (f.own || f.kind === 'sign' || seen.has(f.name) || !(f.name in values)) continue;
       seen.add(f.name);
       const v = values[f.name];
+      if (f.low) { extra.push(...fieldItems(f, v)); continue; }      // selbst zeichnen, wie auf dem Bildschirm
       try {
         if (f.kind === 'check') v ? form.getCheckBox(f.name).check() : form.getCheckBox(f.name).uncheck();
         else if (f.kind === 'radio') {
