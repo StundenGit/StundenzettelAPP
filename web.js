@@ -36,14 +36,15 @@ async function unlock(password) {
   try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, key, b.slice(28))); } catch { throw 'Das Passwort stimmt nicht.'; }
 }
 function welcome() {
-  const word = el('input', { id: 'w-pass', autocomplete: 'off', autocapitalize: 'none', spellcheck: false }), run = el('button', { className: 'main', textContent: 'Öffnen' }), note = el('p', { role: 'alert', hidden: true }), d = $('dlg'), stay = e => e.preventDefault();
-  const form = el('form', { className: 'stack' }, el('label', {}, 'Passwort', word), note,
+  const word = el('input', { id: 'w-pass', type: 'password', autocomplete: 'current-password', autocapitalize: 'none', spellcheck: false }), run = el('button', { className: 'main', textContent: 'Öffnen' }), note = el('p', { role: 'alert', hidden: true }), show = el('input', { type: 'checkbox', id: 'w-show', onchange: () => { word.type = show.checked ? 'text' : 'password'; } }), d = $('dlg'), stay = e => e.preventDefault();
+  const form = el('form', { className: 'stack' }, el('label', {}, 'Passwort', word), el('label', { className: 'tick' }, show, 'Passwort anzeigen'), note,
     el('p', { textContent: 'Du brauchst es auf diesem Gerät nur einmal. Alles, was du einträgst, bleibt nur hier. Sichere es ab und zu unter Einstellungen mit „Alles sichern“.' }),
     touchDevice && !matchMedia('(display-mode: standalone)').matches ? el('p', { textContent: 'Lege die Seite zuerst auf den Startbildschirm und öffne sie dort. Auf dem iPhone geht das in Safari über Teilen und „Zum Home-Bildschirm“. Sonst können die Daten verloren gehen.' }) : '', row(run));
+  note.style.cssText = 'color:light-dark(#b3261e,#ff8a80);font-weight:600';
   form.onsubmit = async e => {
-    e.preventDefault(); if (!word.value.trim()) return word.focus(); run.disabled = true; note.hidden = true;
+    e.preventDefault(); if (!word.value.trim()) return word.focus(); run.disabled = true; run.textContent = 'Wird geprüft …'; note.hidden = true;
     try { await restore(await unlock(word.value)); await store.put('settings', 'open', { at: Date.now() }); d.removeEventListener('cancel', stay); document.removeEventListener('keydown', noEsc, true); d.close(); drawWork(); toast('Fertig. Alle Zettel sind da.'); }
-    catch (e) { console.warn(e); $('toast').hidden = true; note.textContent = typeof e === 'string' ? e : 'Das hat nicht geklappt. Bitte noch einmal versuchen.'; note.hidden = false; run.disabled = false; word.select(); }
+    catch (e) { console.warn(e); $('toast').hidden = true; note.textContent = typeof e === 'string' ? e : 'Das hat nicht geklappt. Bitte noch einmal versuchen.'; note.hidden = false; run.disabled = false; run.textContent = 'Öffnen'; word.select(); }
   };
   const noEsc = e => { if (e.key === 'Escape') e.preventDefault(); };
   d.addEventListener('cancel', stay); document.addEventListener('keydown', noEsc, true);

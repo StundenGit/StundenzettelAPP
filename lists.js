@@ -59,25 +59,60 @@ function drawWork() {
 
 /* ---------- Stunden ---------- */
 /* Übersicht über der Woche: Summe und je Tag ein Balken. Ein Tipp auf den Balken springt zum Tag. */
+/* ---------- Vertragszeit und Überstunden ---------- */
+const DEFAULT_WORK = [8, 8, 8, 8, 6.5];      // Montag bis Freitag
+const contract = () => settings.find(x => x.id === 'work')?.days || DEFAULT_WORK;
+/* Feiertage, Urlaub und Krankheit werden mit den normalen Stunden eingetragen, darum gilt an Feiertagen das normale Soll. */
+function target(day) { const i = (fromIso(day).getDay() + 6) % 7; return i > 4 ? 0 : contract()[i]; }
+/* Gezählt werden nur Tage mit Einträgen, sonst stünden Urlaub, Krankheit und kommende Tage als Minus da. */
+const overtime = list => Math.round([...new Set(list.map(e => e.day))].reduce((n, day) => n + total(list.filter(e => e.day === day)) - target(day), 0) * 100) / 100;
+const signed = x => (x > 0 ? '+' : x < 0 ? '−' : '±') + num(Math.abs(x));
+const overLine = list => el('b', { className: 'extra', textContent: `Überstunden ${signed(overtime(list))}` });
+let span = 'week', monthStart = null;
+function spanSwitch() {
+  return el('div', { className: 'parts', role: 'group', ariaLabel: 'Zeitraum' }, ...[['week', 'Woche'], ['month', 'Monat']].map(([k, t]) => btn(t, () => {
+    if (k === 'month' && span !== 'month') { const d = plus(weekStart, 3); monthStart = new Date(d.getFullYear(), d.getMonth(), 1); }
+    span = k; drawWork();
+  }, { ariaPressed: String(span === k) })));
+}
+function bars(items, top) {
+  const strip = el('div', { className: 'strip' }, ...items.map(x => {
+    const bar = el('i'); bar.style.height = Math.round(x.h / top * 64) + 'px';
+    const b = btn('', x.go, { className: x.now ? 'now' : '', ariaLabel: x.label });
+    b.append(el('small', { textContent: x.h ? num(x.h) : '' }), bar, el('span', { textContent: x.name })); return b;
+  }));
+  strip.style.gridTemplateColumns = `repeat(${items.length}, minmax(0, 1fr))`; return strip;
+}
+function monthView() {
+  const first = monthStart, last = new Date(first.getFullYear(), first.getMonth() + 1, 0), from = isoDay(first), to = isoDay(last), today = isoDay(new Date());
+  const all = hours.filter(e => e.day >= from && e.day <= to), weeks = [];
+  for (let mon = monday(first); isoDay(mon) <= to; mon = plus(mon, 7)) {
+    const a = isoDay(mon), z = isoDay(plus(mon, 6)), list = all.filter(e => e.day >= a && e.day <= z), at = mon;
+    weeks.push({ mon, list, h: total(list), name: 'KW ' + week(mon), now: today >= a && today <= z, label: `Kalenderwoche ${week(mon)} zeigen, ${num(total(list))} Stunden`, go: () => { weekStart = at; span = 'week'; drawWork(); } });
+  }
+  const step = n => { monthStart = new Date(first.getFullYear(), first.getMonth() + n, 1); drawWork(); };
+  return [spanSwitch(), el('div', { className: 'week' }, btn('‹', () => step(-1), { ariaLabel: 'Voriger Monat' }), el('strong', { textContent: first.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) }),
+    btn('›', () => step(1), { ariaLabel: 'Nächster Monat' }), btn('Heute', () => { monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1); drawWork(); })),
+    el('div', { className: 'over' }, el('div', { className: 'tot' }, el('strong', { textContent: num(total(all)) }), el('span', { textContent: 'Stunden in diesem Monat' }), overLine(all)), bars(weeks, Math.max(40, ...weeks.map(w => w.h)))),
+    ...weeks.map(w => el('div', { className: 'card' }, el('button', { className: 'open', onclick: w.go }, w.name, el('small', { textContent: `${num(w.h)} Std. · Überstunden ${signed(overtime(w.list))}` }))))];
+}
 function weekChart(days, all) {
   const sums = days.map(day => total(all.filter(e => e.day === day))), top = Math.max(10, ...sums), today = isoDay(new Date());
-  return el('div', { className: 'over' }, el('div', { className: 'tot' }, el('strong', { textContent: num(total(all)) }), el('span', { textContent: 'Stunden in dieser Woche' })),
-    el('div', { className: 'strip' }, ...sums.map((h, i) => {
-      const bar = el('i'); bar.style.height = Math.round(h / top * 64) + 'px';
-      const b = btn('', () => $('day-' + i).scrollIntoView({ block: 'start' }), { className: days[i] === today ? 'now' : '', ariaLabel: `Zu ${DAYS[i]} springen, ${num(h)} Stunden` });
-      b.append(el('small', { textContent: h ? num(h) : '' }), bar, el('span', { textContent: DAYS[i].slice(0, 2) })); return b;
-    })));
+  const soll = days.reduce((n, day) => n + target(day), 0);
+  return el('div', { className: 'over' }, el('div', { className: 'tot' }, el('strong', { textContent: num(total(all)) }), el('span', { textContent: `Stunden in dieser Woche, Soll ${num(soll)}` }), overLine(all)),
+    bars(sums.map((h, i) => ({ h, name: DAYS[i].slice(0, 2), now: days[i] === today, label: `Zu ${DAYS[i]} springen, ${num(h)} Stunden`, go: () => $('day-' + i).scrollIntoView({ block: 'start' }) })), top));
 }
 function hoursView() {
   weekStart ||= monday(new Date());
+  if (span === 'month') return monthView();
   const days = DAYS.map((_, i) => isoDay(plus(weekStart, i))), all = hours.filter(e => days.includes(e.day)), out = [];
   const step = n => { weekStart = plus(weekStart, n); drawWork(); };
-  out.push(el('div', { className: 'week' }, btn('‹', () => step(-7), { ariaLabel: 'Vorige Woche' }),
+  out.push(spanSwitch(), el('div', { className: 'week' }, btn('‹', () => step(-7), { ariaLabel: 'Vorige Woche' }),
     el('strong', { textContent: `KW ${week(weekStart)}, ${deDay(weekStart).slice(0, 6)} bis ${deDay(plus(weekStart, 6))}` }), btn('›', () => step(7), { ariaLabel: 'Nächste Woche' }),
     btn('Heute', () => { weekStart = monday(new Date()); drawWork(); })), weekChart(days, all));
   days.forEach((day, i) => {
     const list = all.filter(e => e.day === day).sort((a, b) => (a.from || '').localeCompare(b.from || '') || a.made - b.made), head = el('div', { className: 'day', id: 'day-' + i }, el('h3', { textContent: `${DAYS[i]}, ${deDay(fromIso(day)).slice(0, 6)}` }));
-    if (list.length) list.length > 1 && head.append(el('span', { textContent: num(total(list)) + ' Std.' }));
+    if (list.length) { const d = overtime(list), t = [list.length > 1 ? num(total(list)) + ' Std.' : '', d ? signed(d) : ''].filter(Boolean).join(' · '); if (t) head.append(el('span', { textContent: t })); }
     else {
       const last = hours.filter(e => e.day < day && e.day >= isoDay(plus(fromIso(day), -7))).sort(byDay)[0]?.day;
       if (last) head.append(btn('Wie ' + DAYS[(fromIso(last).getDay() + 6) % 7], () => copyDay(last, day), { title: 'Einträge vom ' + deDay(fromIso(last)) + ' übernehmen' }));
@@ -85,7 +120,7 @@ function hoursView() {
     head.append(btn('+', () => hourDialog(null, day), { ariaLabel: 'Stunden eintragen für ' + DAYS[i] }));
     out.push(head, ...list.map(hourCard));
   });
-  out.push(el('div', { className: 'sum' }, el('span', { textContent: `Woche: ${num(total(all))} Std.` }), btn('Wochenzettel schreiben', () => newDialog('woche', { day: isoDay(weekStart) }), { className: 'main' })));
+  out.push(el('div', { className: 'sum' }, el('span', { textContent: `Woche: ${num(total(all))} Std., Überstunden ${signed(overtime(all))}` }), btn('Wochenzettel schreiben', () => newDialog('woche', { day: isoDay(weekStart) }), { className: 'main' })));
   return out;
 }
 function hourCard(e, _, __, withDay) {
@@ -120,12 +155,17 @@ async function keepName(name) {
 }
 /* Als Mitfahrer: Baustelle frei eintragen und den bauleitenden Monteur wählen oder neu eintragen. */
 function ridePick(e) {
-  const site = el('input', { id: 'h-site', value: e?.boss ? place(e) : '', placeholder: 'Name der Baustelle', autocomplete: 'off' });
+  /* Einmal eingetragene Baustellen und alle Projekte stehen zur Auswahl. */
+  const now = e?.boss ? place(e) : '', sites = [...projects.map(p => p.name), ...hours.map(h => h.site), now].filter(Boolean).sort((a, b) => a.localeCompare(b, 'de')).filter((n, i, all) => !i || !sameName(n, all[i - 1]));
+  const site = el('input', { id: 'h-site', value: now, placeholder: 'Name der Baustelle', ariaLabel: 'Name der Baustelle', autocomplete: 'off', hidden: sites.length > 0 });
+  const pick = el('select', { id: 'h-site-pick', hidden: !sites.length }, el('option', { value: '', textContent: 'Baustelle auswählen' }), ...sites.map(n => el('option', { value: n, textContent: n })), el('option', { value: '+', textContent: 'Neue Baustelle …' }));
+  pick.value = sites.find(n => sameName(n, now)) || '';
+  pick.onchange = () => { site.hidden = pick.value !== '+'; site.value = pick.value === '+' ? '' : pick.value; if (!site.hidden) site.focus(); };
   const names = people.map(p => p.name); if (e?.boss && !names.includes(e.boss)) names.push(e.boss); names.sort((a, b) => a.localeCompare(b, 'de'));
   const boss = el('select', { id: 'h-boss' }, el('option', { value: '', textContent: 'Monteur auswählen' }), ...names.map(n => el('option', { value: n, textContent: n })), el('option', { value: '+', textContent: 'Neuer Name …' }));
   const fresh = el('input', { id: 'h-boss-new', placeholder: 'Name des Monteurs', ariaLabel: 'Name des Monteurs', autocomplete: 'off', hidden: true }); boss.value = e?.boss || '';
   boss.onchange = () => { fresh.hidden = boss.value !== '+'; if (!fresh.hidden) fresh.focus(); };
-  return { box: el('div', {}, el('label', {}, 'Baustelle', site), el('label', {}, 'Bauleitender Monteur', boss, fresh)), async get() {
+  return { box: el('div', {}, el('label', {}, 'Baustelle', pick, site), el('label', {}, 'Bauleitender Monteur', boss, fresh)), async get() {
     const s = site.value.trim(), n = boss.value === '+' ? fresh.value.trim().replace(/,/g, ' ') : boss.value;
     if (!s) throw 'Bitte die Baustelle eintragen.'; if (!n) throw 'Bitte den bauleitenden Monteur eintragen.';
     return { site: s, boss: boss.value === '+' ? await keepName(n) : n, project: projects.find(p => sameName(p.name, s))?.id || '' };
@@ -167,7 +207,8 @@ function hourDialog(e, day) {
   const input = (id, type, value, more = {}) => el('input', { id, type, value: value ?? '', ...more }), lab = (t, x) => el('label', {}, t, x);
   const d = input('h-day', 'date', e?.day || day), p = projectPick(e ? e.project : [...hours].sort((a, b) => b.made - a.made)[0]?.project), ride = input('h-ride', 'checkbox', 'x', { checked: !!e?.boss }), other = ridePick(e), who = peoplePick(e?.who);
   const swap = () => { p.box.hidden = who.box.hidden = ride.checked; other.box.hidden = !ride.checked; }; ride.onchange = swap; swap();
-  const from = input('h-from', 'time', e?.from), to = input('h-to', 'time', e?.to), pause = input('h-pause', 'number', e?.pause || '', { min: 0, inputMode: 'numeric', placeholder: 'Min.' });
+  const from = input('h-from', 'time', e?.from), to = input('h-to', 'time', e?.to), pause = el('select', { id: 'h-pause' }, ...[...new Set([...Array.from({ length: 25 }, (_, i) => i * 5), e?.pause || 0])].sort((a, b) => a - b).map(m => el('option', { value: m || '', textContent: m ? m + ' Min.' : 'keine' })));
+  pause.value = e?.pause || '';
   const h = input('h-h', 'text', e ? num(e.h) : '', { inputMode: 'decimal', placeholder: 'z. B. 8,5' }), note = input('h-note', 'text', e?.note, { autocomplete: 'off' });
   const calc = () => {
     if (!from.value || !to.value) return; const m = t => t.split(':').reduce((a, b) => a * 60 + +b);
@@ -486,6 +527,12 @@ function settingsView() {
   mail.onchange = () => { const t = mail.value.trim(); if (t && !mail.checkValidity()) return toast('Diese E-Mail-Adresse stimmt nicht.'); mailTo = t; mailFixed = !!t; keep('mail', { to: t, fixed: mailFixed }); };
   const words = el('input', { id: 's-words', value: ownWords.join(', '), autocomplete: 'off', placeholder: 'z. B. Wago, Unterputz' });
   words.onchange = () => { ownWords = splitNames(words.value); allowWords(); keep('words', { list: ownWords }); };
+  const sum = el('p', { className: 'hint', id: 's-sum' }), showSum = l => sum.textContent = `Zusammen ${num(l.reduce((a, b) => a + b, 0))} Stunden pro Woche. Was darüber liegt, zählt als Überstunden.`;
+  const days = contract().map((h, i) => el('input', { id: 's-work-' + i, value: h.toLocaleString('de-DE'), inputMode: 'decimal', autocomplete: 'off' })); showSum(contract());
+  days.forEach(x => x.onchange = () => {
+    const l = days.map(d => +d.value.trim().replace(',', '.')); if (days.some(d => !d.value.trim()) || l.some(h => !(h >= 0 && h <= 24))) return toast('Bitte je Tag eine Stundenzahl von 0 bis 24 eintragen.');
+    showSum(l); settings = [...settings.filter(s => s.id !== 'work'), { id: 'work', days: l }]; keep('work', { days: l });
+  });
   const fresh = el('input', { id: 's-person', autocomplete: 'off', placeholder: 'Name', ariaLabel: 'Name des neuen Mitarbeiters' });
   const add = async e => {
     e.preventDefault(); const n = fresh.value.replace(/,/g, ' ').trim(); if (!n) return toast('Bitte einen Namen eintragen.');
@@ -495,7 +542,7 @@ function settingsView() {
   const list = [...people].sort((x, y) => x.name.localeCompare(y.name, 'de')).map(p => el('div', { className: 'card' }, el('span', { className: 'who', textContent: p.name }), btn('Ändern', () => personDialog(p), { ariaLabel: p.name + ' ändern' }), btn('Löschen', async () => {
     try { await store.del('people', p.id); people = people.filter(x => x.id !== p.id); drawWork(); toast(`„${p.name}“ ist aus der Liste gelöscht. Vorhandene Zettel bleiben.`); } catch (e) { nope(e); }
   }, { ariaLabel: p.name + ' löschen' })));
-  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words)), el('h3', { textContent: 'Mitarbeiter' }),
+  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words)), el('h3', { textContent: 'Vertragszeit' }), el('div', { className: 'work' }, ...days.map((x, i) => el('label', {}, DAYS[i].slice(0, 2), x))), sum, el('h3', { textContent: 'Mitarbeiter' }),
     el('form', { className: 'week', onsubmit: add }, fresh, el('button', { className: 'main', textContent: 'Hinzufügen' })), ...(list.length ? list : [el('p', { className: 'empty', textContent: 'Noch keine Mitarbeiter gespeichert.' })]), ...backupView()];
 }
 function personDialog(p) {
