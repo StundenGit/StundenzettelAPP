@@ -213,19 +213,22 @@ function drawItem(i) {
   g.addEventListener('pointerdown', e => {
     if (tool) return;
     e.preventDefault(); const p = cur.pages[i.p], x0 = i.x, y0 = i.y, before = state(); let moved = false;
+    const hold = i.k === 'sign' && setTimeout(() => { stop(); touched = Date.now(); if (cur?.sheet.i.includes(i)) signMenu(i); }, 550);
+    const stop = () => { clearTimeout(hold); removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); };
     const move = m => {
       const dx = (m.clientX - e.clientX) / p.scale, dy = (m.clientY - e.clientY) / p.scale;
       if (!moved && Math.hypot(dx, dy) * p.scale < 5) return;
-      moved = true; i.x = Math.min(Math.max(x0 + dx, 0), p.w - 5); i.y = Math.min(Math.max(y0 + dy, 0), p.h);
+      moved = true; clearTimeout(hold); i.x = Math.min(Math.max(x0 + dx, 0), p.w - 5); i.y = Math.min(Math.max(y0 + dy, 0), p.h);
       g.setAttribute('transform', `translate(${i.x - x0} ${i.y - y0})`);
     };
     const end = () => {
-      removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+      stop();
       touched = Date.now();
       if (moved) { if (sel?.i === i && sel.fromY != null) lastDy = Math.max(6, i.y - sel.fromY); changed(before); drawMarks(); } else select({ i });
     };
     addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
   });
+  g.addEventListener('contextmenu', e => { e.preventDefault(); if (i.k === 'sign') signMenu(i); });
   return g;
 }
 
@@ -285,7 +288,7 @@ addEventListener('pointerdown', e => { if (!e.target.closest?.('#penmenu, .penbt
 function pick(k) {
   select(null);
   if (k === 'sign' && tool !== k) return signature ? dialog('Unterschrift', el('div', { className: 'stack' },
-    el('button', { className: 'main', textContent: 'Gespeicherte Unterschrift einsetzen', onclick: () => { $('dlg').close(); armed = signature; arm('sign'); } }), el('button', { textContent: 'Neu zeichnen', onclick: () => signPad(useOwn) }), el('button', { textContent: 'Andere Person unterschreibt', onclick: () => signPad(s => { armed = s; arm('sign'); }) })), row(closeBtn())) : signPad(useOwn);
+    el('button', { className: 'main', textContent: 'Gespeicherte Unterschrift einsetzen', onclick: () => { $('dlg').close(); armed = signature; arm('sign'); } }), el('button', { textContent: 'Neu zeichnen', onclick: () => signPad(useOwn) }), el('button', { textContent: 'Andere Person unterschreibt', onclick: () => signPad(s => { armed = s; arm('sign'); }) }), el('button', { textContent: 'Gespeicherte Unterschrift löschen', onclick: () => { $('dlg').close(); forgetOwn(); } })), row(closeBtn())) : signPad(useOwn);
   arm(tool === k ? null : k);
 }
 function arm(k) { tool = k; drawTools(); drawMarks(); if (k) toast('Tippe auf die Stelle im Blatt.', 2500); }
@@ -452,6 +455,7 @@ function drawEdit() {
     const i = sel.i;
     if (i.k === 'text') { inp = el('input', { id: 'value', value: i.t, autocomplete: 'off', ariaLabel: 'Text', placeholder: 'Text eingeben' }); inp.oninput = () => { i.t = inp.value; touch(); }; bar.append(inp); }
     const size = k => () => { i.s = Math.min(i.k === 'sign' ? 100000 / i.w * 5 : 60, Math.max(i.k === 'sign' ? 3000 / i.w : 5, i.s * k)); touch(); };
+    if (i.k === 'sign') bar.append(b('Neu zeichnen', () => redrawSign(i)));
     bar.append(b('A−', size(1 / 1.12), 'Kleiner'), b('A+', size(1.12), 'Größer'),
       b('Darunter kopieren', () => { if (i.k === 'text' && !i.t.trim()) return; const s = state(), c = { ...i, y: Math.min(i.y + lastDy, cur.pages[i.p].h) }; cur.sheet.i.push(c); changed(s); select({ i: c, fromY: i.y }); }),
       b('Löschen', () => { const s = state(); cur.sheet.i = cur.sheet.i.filter(x => x !== i); sel = null; changed(s); select(null); }));
@@ -486,6 +490,27 @@ function signField(f) {
     cur.sheet.i.push(i); changed(b); select({ i });
   };
   if (f.other) signPad(put, f.label); else if (signature) put(signature); else signPad(s => { put(s); keepOwn(s); }, f.label);
+}
+/* Eine gesetzte Unterschrift neu zeichnen oder löschen (lange drücken oder antippen). */
+const isOwnSign = i => !!signature && i.d === signature.d;
+function redrawSign(i) {
+  select(null); const own = isOwnSign(i);
+  signPad(s => {
+    const b = state(), w = i.w * i.s / 100, h = i.h * i.s / 100, k = Math.min(w / s.w, h / s.h);
+    if (!i.r) { i.x += (w - s.w * k) / 2; i.y += h - s.h * k; }
+    Object.assign(i, s, { s: k * 100 }); changed(b); drawMarks(); if (own) keepOwn(s);
+  });
+}
+async function forgetOwn() {
+  signature = null; settings = settings.filter(s => s.id !== 'signature');
+  try { await store.del('settings', 'signature'); toast('Die gespeicherte Unterschrift ist gelöscht.'); } catch (e) { nope(e); }
+}
+function signMenu(i) {
+  select(null);
+  const act = (text, fn, main) => el('button', { type: 'button', textContent: text, className: main ? 'main' : '', onclick: () => { $('dlg').close(); fn(); } });
+  const remove = () => { const s = state(); cur.sheet.i = cur.sheet.i.filter(x => x !== i); changed(s); drawMarks(); };
+  dialog('Unterschrift', el('div', { className: 'stack' }, act('Neu zeichnen', () => redrawSign(i), true), act('Vom Zettel löschen', remove),
+    ...(isOwnSign(i) ? [act('Löschen und nicht mehr speichern', () => { remove(); forgetOwn(); })] : [])), row(closeBtn()));
 }
 function signPad(use, title = 'Unterschrift zeichnen') {
   const pad = svg('svg', { id: 'pad' }), strokes = []; let now = null;
