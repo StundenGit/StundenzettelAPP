@@ -49,7 +49,7 @@ header #title{flex:1;border-color:transparent;font-weight:600;padding:0 6px;text
 .page canvas,.page>svg{position:absolute;inset:0;width:100%;height:100%}
 .page>svg{stroke:none}
 .page.place{cursor:crosshair}
-.page text{font-family:Helvetica,Arial,sans-serif;fill:#0b1470;white-space:pre;user-select:none;-webkit-user-select:none}
+.page text{font-family:Helvetica,Arial,sans-serif;fill:var(--pen,#0b1470);white-space:pre;user-select:none;-webkit-user-select:none}
 .fld{cursor:pointer}.fld rect{fill:#1d2bd8;fill-opacity:.09}
 .fld.on rect{fill-opacity:.2;stroke:#1d2bd8;stroke-width:1.2}
 .pull{fill:#1d2bd8;fill-opacity:.25;stroke:#1d2bd8;stroke-width:1;stroke-dasharray:3 2;pointer-events:none}
@@ -144,6 +144,11 @@ dialog:has(.pages){width:min(900px,calc(100vw - 32px))}
 /* Am Telefon bekommt der Name des Zettels eine eigene Zeile. */
 @media(max-width:759px){#editor>header{flex-wrap:wrap}#editor>header #title{order:1;flex:1 1 100%}#editor>header #down{margin-left:auto}}
 /* Im Projektordner am Telefon: der Projektname unter den Knöpfen statt dazwischen. */
-@media(max-width:759px){#work>header:has(#up:not([hidden])){flex-wrap:wrap}#work>header:has(#up:not([hidden])) #head{order:1;flex:1 1 100%}#work>header #up:not([hidden])~#add{margin-left:auto}}
+@media(max-width:759px){#work>header:has(#up:not([hidden])){flex-wrap:wrap;row-gap:14px}#work>header:has(#up:not([hidden])) #head{order:1;flex:1 1 100%}#work>header #up:not([hidden])~#add{margin-left:auto}}
 
 .remind{border:2px solid var(--accent);border-radius:14px;padding:12px 14px;margin-bottom:16px;background:var(--bar)}.remind p{margin:0 0 10px;font-weight:600}
+/* Unter der Woche nur noch der Knopf, die Summe steht oben beim Diagramm. */
+.sum{justify-content:flex-end;border:0;padding-top:0}
+/* Reiter im Projektordner: eine Zeile zum seitlich Wischen. */
+.parts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.parts::-webkit-scrollbar{display:none}.parts button{border-radius:0}
+.set select{font-size:16px;max-width:460px;width:100%}

@@ -164,7 +164,7 @@ function drawField(f) {
 /* Geprüft wird, wo man Sätze schreibt, also nicht bei Namen, Daten, Baustellen und Zahlen. */
 const isProse = f => f?.kind === 'text' && !f.later && (/^(Bezeichnung \d+|Raum\/Stromkreis \d+)$/.test(f.label) || !cur?.sheet.layout && /arbeit|bemerk|material|tätig|grund/i.test(f.name) && !/mitarbeiter/i.test(f.name));
 let ownWords = [];
-const allowWords = () => speller.allow([...ownWords, myName, ...people.map(p => p.name), ...projects.flatMap(p => [p.name, p.client || '', p.address || ''])]);
+const allowWords = () => speller.allow([...ownWords, myName, ...people.map(p => p.name), ...hours.flatMap(e => [e.who, e.boss]).filter(Boolean), ...ROLES, ...projects.flatMap(p => [p.name, p.client || '', p.address || ''])]);
 /* Das Wort, das gerade getippt wird, ist noch nicht falsch. */
 const typingAt = f => { const v = $('value'); return sel?.f === f && v && document.activeElement === v ? v.selectionStart : -1; };
 function waves(f, text) {
@@ -290,19 +290,24 @@ function drawCal() {
   const first = monday(calMonth);
   cal.append(el('div', { className: 'top' }, btn('‹', () => step(-1), { ariaLabel: 'Voriger Monat' }), el('strong', { textContent: calMonth.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) }), btn('›', () => step(1), { ariaLabel: 'Nächster Monat' })),
     el('div', { className: 'grid' }, ...['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(t => el('span', { textContent: t })), ...Array.from({ length: 42 }, (_, i) => cell(plus(first, i)))),
-    el('div', { className: 'top' }, btn('Leeren', () => set('')), btn('Heute', () => set(deDay(new Date())))));
+    el('div', { className: 'top' }, btn('Leeren', () => set('')), backButton(f), btn('Heute', () => set(deDay(new Date())))));
   placePop(cal, f);
 }
-/* Baustelle: ein Projekt wählen. Mitarbeiter: einen oder mehrere Kollegen ankreuzen. Beides mit Suche. */
+/* Baustelle: ein Projekt wählen. Mitarbeiter: einen Kollegen wählen. Beides mit Suche. */
 const isSite = f => f?.kind === 'text' && cur?.sheet.kind !== 'urlaub' && (f.later === 'Baustelle' || /^(baustelle|bauvorhaben)/i.test(f.name));
 const isStaff = f => f?.kind === 'text' && cur?.sheet.kind !== 'urlaub' && /mitarbeiter/i.test(f.name);
 /* Baustellenzettel, Extrastunden, Notdienst und Kundendienst: in der Spalte "Baustelle / Funktion" steht die Funktion, beim Wochenzettel die Baustelle. */
 const ROLES = ['Monteur', 'Azubi', 'Meister', 'Praktikant', 'Techniker'];
 const isRole = f => f?.kind === 'text' && /^Baustelle Funktion/.test(f.name) && isJob(cur?.sheet.kind);
+/* Stellt das Feld so wieder her, wie es beim Öffnen der Auswahl war. */
+function backButton(f) {
+  sel.before ??= valueOf(f);
+  return btn('Abbrechen', () => { if (sel.before !== valueOf(f)) { const b = state(); cur.sheet.f[f.name] = sel.before; changed(b); drawMarks(); } select(null); });
+}
 function drawRoles(f) {
   const write = t => { const b = state(); cur.sheet.f[f.name] = t; leave(f, t); changed(b); drawMarks(); }, now = valueOf(f);
   const pop = el('div', { id: 'cal' }, el('div', { className: 'names' }, ...ROLES.map(t => btn((t === now ? '✓ ' : '') + t, () => write(t), { ariaPressed: String(t === now) }))),
-    el('div', { className: 'top' }, btn('Leeren', () => write('')), btn('Fertig', () => select(null))));
+    el('div', { className: 'top' }, btn('Leeren', () => write('')), backButton(f), btn('Fertig', () => select(null))));
   placePop(pop, f);
 }
 /* Kunde auf diesen Zetteln: Das gewählte Projekt füllt den ganzen Kopf, und der Zettel gehört dann dazu. */
@@ -317,10 +322,11 @@ function drawChoice(f) {
   const head = isHead(f) || /^bauvorhaben/i.test(f.name), site = head || isSite(f), pop = el('div', { id: 'cal' }), list = el('div', { className: 'names' }), chosen = () => splitNames(valueOf(f));
   const search = el('input', { id: 'c-search', type: 'search', autocomplete: 'off', placeholder: site ? 'Projekt suchen' : 'Mitarbeiter suchen', ariaLabel: site ? 'Projekt suchen' : 'Mitarbeiter suchen' });
   const write = t => { const b = state(); cur.sheet.f[f.name] = t; if (site) leave(f, t); changed(b); drawMarks(); if (!site) { const v = $('value'); if (v) v.value = t; fill(); } };
-  const toggle = n => { const l = chosen(), i = l.findIndex(x => sameName(x, n)); if (i < 0) l.push(n); else l.splice(i, 1); write(l.join(', ')); };
+  /* Je Feld nur ein Name: ein anderer ersetzt ihn, derselbe noch einmal nimmt ihn weg. */
+  const toggle = n => { search.value = ''; write(sameName(valueOf(f) || '', n) ? '' : n); };
   const create = async name => {
     try {
-      if (!site) { const n = await keepName(name); search.value = ''; if (sel?.f === f && !chosen().some(x => sameName(x, n))) toggle(n); return; }
+      if (!site) { const n = await keepName(name); search.value = ''; if (sel?.f === f && !sameName(valueOf(f) || '', n)) toggle(n); return; }
       const id = newId(), p = { name, made: Date.now() }; await store.put('projects', id, p); if (!project(id)) projects.push({ ...p, id }); if (sel?.f === f) head ? useProject({ ...p, id }, f) : write(name);
     } catch (e) { nope(e); }
   };
@@ -334,8 +340,15 @@ function drawChoice(f) {
     if (!list.children.length) list.append(el('p', { textContent: site ? 'Noch keine Projekte. Tippe einen Namen ein, um eines anzulegen.' : 'Noch keine Namen. Tippe einen ein, um ihn hinzuzufügen.' }));
     if (pop.isConnected) placePop(pop, f);
   };
-  search.oninput = fill; search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (search.value.trim()) list.querySelector('button')?.click(); } };
-  pop.append(search, list, el('div', { className: 'top' }, btn('Leeren', () => write('')), btn('Fertig', () => select(null)))); fill(); placePop(pop, f);
+  /* Fertig: Getipptes kommt so ins Feld, ohne es in der Liste anzulegen. Abbrechen: Feld wie vor dem Öffnen. */
+  const set = t => { if (t === valueOf(f)) return; const b = state(); cur.sheet.f[f.name] = t; changed(b); drawMarks(); const v = $('value'); if (v) v.value = t; };
+  const done = () => {
+    const typed = search.value.trim(), known = (site ? projects : people).find(x => sameName(x.name, typed)), text = known?.name || typed;
+    if (text) set(text);
+    select(null);
+  };
+  search.oninput = fill; search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (!search.value.trim()) return; const hit = list.querySelector('button:not(.fresh-name)'); hit ? hit.click() : done(); } };      // Eingabetaste legt nie neu an
+  pop.append(search, list, el('div', { className: 'top' }, btn('Leeren', () => write('')), backButton(f), btn('Fertig', done))); fill(); placePop(pop, f);
 }
 /* Auswahl neben das Feld setzen, immer im sichtbaren Bereich. */
 function placePop(cal, f) {
@@ -363,17 +376,27 @@ function onTab(e) {
   const to = neighbour(sel.f, e.shiftKey ? -1 : 1); if (to) { e.preventDefault(); goField(to); }
 }
 document.addEventListener('keydown', onTab);
-/* Ist die Zeile voll, geht es in der nächsten weiter, solange die leer ist. Sonst wird die Schrift kleiner. */
+/* Ist die Zeile voll, geht es in der nächsten weiter, solange die leer ist. Die Schrift bleibt gleich groß. */
+const runsOn = f => f?.kind === 'text' && !f.later && /^(Bezeichnung \d+|Raum\/Stromkreis \d+)$/.test(f.label);
 function flow(f, inp) {
-  if (!isLine(f) || f.own || inp.selectionStart !== inp.value.length) return;
+  if (!runsOn(f) || inp.selectionStart !== inp.value.length) return;
   let at = f, text = inp.value;
-  for (;;) {
-    const next = neighbour(at, 1); if (fitSize(at, text.trimEnd()) === at.size || !isLine(next) || String(valueOf(next) || '').trim()) break;
-    let cut = text.trimEnd().length; do cut = text.lastIndexOf(' ', cut - 1); while (cut > 0 && fitSize(at, text.slice(0, cut).trimEnd()) < at.size);
-    if (cut <= 0) break;
+  while (full(at, text.trimEnd())) {
+    const next = columnBelow(at)[0]; if (!next || String(valueOf(next) || '').trim()) break;
+    let cut = text.trimEnd().length; do cut = text.lastIndexOf(' ', cut - 1); while (cut > 0 && full(at, text.slice(0, cut).trimEnd()));
+    /* Ein einziges zu langes Wort wird mitten durchgebrochen. */
+    if (cut <= 0) { cut = text.length - 1; while (cut > 1 && full(at, text.slice(0, cut))) cut--; }
     cur.sheet.f[at.name] = text.slice(0, cut).trimEnd(); text = text.slice(cut).trimStart(); at = next; cur.sheet.f[at.name] = text;
   }
-  return at === f ? null : at;
+  if (at === f) return null;
+  while (text && full(at, text.trimEnd())) text = text.slice(0, -1);      // unten ist kein Platz mehr
+  cur.sheet.f[at.name] = text; return at;
+}
+/* Über den Rand des Felds hinaus lässt sich nicht schreiben. Löschen geht immer. */
+function stopAtEdge(f, inp, was) {
+  let t = inp.value; if (t.length <= was.length || !full(f, t)) return;
+  if (t.startsWith(was)) { while (t.length > was.length && full(f, t)) t = t.slice(0, -1); } else t = was;
+  inp.value = cur.sheet.f[f.name] = t; toast('Das Feld ist voll.', 2500);
 }
 function drawEdit() {
   calMonth = null; drawCal();
@@ -386,7 +409,7 @@ function drawEdit() {
     const f = sel.f;
     if (f.kind === 'choice') { inp = el('select', {}, el('option', { value: '', textContent: '' }), ...f.options.map(o => el('option', { value: o.exportValue, textContent: o.displayValue }))); inp.value = valueOf(f); }
     else { inp = el(f.multi ? 'textarea' : 'input', { value: valueOf(f), autocomplete: 'off' }); if (f.max && !isLine(f)) inp.maxLength = f.max; }
-    inp.id = 'value'; inp.oninput = () => { cur.sheet.f[f.name] = inp.value; if (cur.sheet.layout === 'aufmass') columnSum(f.name, cur.sheet.f); const on = flow(f, inp); touch(); if (on) { goField(on); const v = $('value'); v.setSelectionRange(v.value.length, v.value.length); return; } if (isDate(f) || isSite(f) || isStaff(f) || isHead(f) || isProse(f)) { calMonth = null; drawCal(); } };
+    inp.id = 'value'; inp.oninput = () => { const was = String(valueOf(f) || ''); cur.sheet.f[f.name] = inp.value; const on = flow(f, inp); if (!on && f.kind === 'text') stopAtEdge(f, inp, was); if (cur.sheet.layout === 'aufmass') columnSum(f.name, cur.sheet.f); touch(); if (on) { goField(on); const v = $('value'); v.setSelectionRange(v.value.length, v.value.length); return; } if (isDate(f) || isSite(f) || isStaff(f) || isHead(f) || isProse(f)) { calMonth = null; drawCal(); } };
     const next = neighbour(f, 1);
     bar.append(el('label', { htmlFor: 'value', textContent: f.label, title: f.label }), inp);
     if (next) bar.append(el('button', { className: 'main', textContent: 'Weiter' }));
@@ -530,7 +553,7 @@ async function start(kept) {
   const loaded = new Set();
   const take = {
     templates: l => templates = l, projects: l => projects = l, hours: l => hours = l, people: l => people = l, files: l => files = l, sheets: l => sheets = l,
-    settings: l => { settings = l; const s = l.find(x => x.id === 'signature'); if (s) signature = { d: s.d, w: s.w, h: s.h }; const m = l.find(x => x.id === 'mail'); mailTo = m?.to ?? mailTo; mailFixed = !!m?.fixed; myName = l.find(x => x.id === 'me')?.name || myName; ownWords = l.find(x => x.id === 'words')?.list || []; }
+    settings: l => { settings = l; const s = l.find(x => x.id === 'signature'); if (s) signature = { d: s.d, w: s.w, h: s.h }; const m = l.find(x => x.id === 'mail'); mailTo = m?.to ?? mailTo; mailFixed = !!m?.fixed; myName = l.find(x => x.id === 'me')?.name || myName; ownWords = l.find(x => x.id === 'words')?.list || []; setPen(l.find(x => x.id === 'pen')); }
   };
   for (const col in take) store.watch(col, (l, cached) => {
     take[col](l); if (!cached) loaded.add(col);

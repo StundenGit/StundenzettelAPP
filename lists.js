@@ -60,6 +60,8 @@ function drawWork() {
   const box = $('list');
   if (!ready) return box.replaceChildren(el('p', { className: 'empty', textContent: 'Daten werden geladen …' }));
   box.replaceChildren(...(tab === 'stunden' ? [...backupHint(), ...hoursView()] : tab === 'projekte' ? folder ? folderView() : projectsView() : tab === 'mehr' ? settingsView() : sheetsView()));
+  /* Die Reiter stehen in einer Zeile; der gewählte bleibt sichtbar. */
+  box.querySelector('.parts [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 /* ---------- Stunden ---------- */
@@ -120,12 +122,12 @@ function hoursView() {
     if (list.length) { const d = overtime(list), t = [list.length > 1 ? num(total(list)) + ' Std.' : '', d ? signed(d) : ''].filter(Boolean).join(' · '); if (t) head.append(el('span', { textContent: t })); }
     else {
       const last = hours.filter(e => e.day < day && e.day >= isoDay(plus(fromIso(day), -7))).sort(byDay)[0]?.day;
-      if (last) head.append(btn('Wie ' + DAYS[(fromIso(last).getDay() + 6) % 7], () => copyDay(last, day), { title: 'Einträge vom ' + deDay(fromIso(last)) + ' übernehmen' }));
+      if (last && i < 5) head.append(btn('Wie ' + DAYS[(fromIso(last).getDay() + 6) % 7], () => copyDay(last, day), { title: 'Einträge vom ' + deDay(fromIso(last)) + ' übernehmen' }));
     }
     head.append(btn('+', () => hourDialog(null, day), { ariaLabel: 'Stunden eintragen für ' + DAYS[i] }));
     out.push(head, ...list.map(hourCard));
   });
-  out.push(el('div', { className: 'sum' }, el('span', { textContent: `Woche: ${num(total(all))} Std., Überstunden ${signed(overtime(all))}` }), btn('Wochenzettel schreiben', () => newDialog('woche', { day: isoDay(weekStart) }), { className: 'main' })));
+  out.push(el('div', { className: 'sum' }, btn('Wochenzettel schreiben', () => newDialog('woche', { day: isoDay(weekStart) }), { className: 'main' })));
   return out;
 }
 function hourCard(e, _, __, withDay) {
@@ -151,7 +153,7 @@ function projectPick(value) {
     } };
 }
 
-/* Dropdown mit gespeicherten Kollegen, mehrere auswählbar. Im Eintrag stehen die Namen mit Komma getrennt. */
+/* Dropdown mit gespeicherten Kollegen, immer nur einer. Ältere Einträge können mehrere Namen mit Komma haben. */
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 const splitNames = t => (t || '').split(',').map(n => n.trim()).filter(Boolean);
 async function keepName(name) {
@@ -183,11 +185,11 @@ function peoplePick(value) {
   const panel = el('div', { className: 'drop', hidden: true }), open = btn('', () => { panel.hidden = !panel.hidden; draw(); }, { id: 'h-who', className: 'pick' });
   const all = () => [...people.map(p => p.name), ...chosen.filter(n => !people.some(p => sameName(p.name, n)))].sort((a, b) => a.localeCompare(b, 'de'));
   const draw = () => {
-    open.textContent = chosen.join(', ') || 'Kollegen auswählen'; open.ariaExpanded = String(!panel.hidden); open.ariaLabel = 'Mit wem: ' + open.textContent;
+    open.textContent = chosen.join(', ') || 'Kollege auswählen'; open.ariaExpanded = String(!panel.hidden); open.ariaLabel = 'Mit wem: ' + open.textContent;
     const names = all();
     list.replaceChildren(...names.map(name => {
       const saved = people.find(p => p.name === name), box = el('input', { type: 'checkbox', checked: chosen.some(n => sameName(n, name)) });
-      box.onchange = () => { const i = chosen.findIndex(n => sameName(n, name)); if (box.checked) { if (i < 0) chosen.push(name); } else if (i >= 0) chosen.splice(i, 1); open.textContent = chosen.join(', ') || 'Kollegen auswählen'; open.ariaLabel = 'Mit wem: ' + open.textContent; };
+      box.onchange = () => { chosen.splice(0, chosen.length, ...(box.checked ? [name] : [])); panel.hidden = box.checked; draw(); };
       const line = el('div', {}, el('label', {}, box, name));
       if (saved) line.append(btn('Entfernen', async () => {
         try { await store.del('people', saved.id); people = people.filter(p => p.id !== saved.id); const i = chosen.findIndex(n => sameName(n, name)); if (i >= 0) chosen.splice(i, 1); draw(); } catch (x) { nope(x); }
@@ -196,16 +198,13 @@ function peoplePick(value) {
     }));
   };
   const add = async () => {
-    const typed = splitNames(fresh.value); fresh.value = '';      // sofort leeren, damit schnelles Weitertippen erhalten bleibt
-    for (const name of typed) {
-      const known = await keepName(name); if (!chosen.some(n => sameName(n, known))) chosen.push(known);
-    }
-    draw();
+    const name = fresh.value.replace(/,/g, ' ').trim(); fresh.value = ''; if (!name) return;
+    chosen.splice(0, chosen.length, await keepName(name)); panel.hidden = true; draw();
   };
   const plus = btn('Hinzufügen', () => add().catch(nope));
   fresh.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add().catch(nope); } };
   panel.append(list, el('div', { className: 'fresh' }, fresh, plus)); draw();
-  return { box: el('div', { className: 'who' }, el('span', { textContent: 'Mit wem' }), open, panel), async get() { if (fresh.value.trim()) await add(); return chosen.join(', '); } };
+  return { box: el('div', { className: 'who' }, el('span', { textContent: 'Mit wem' }), open, panel), async get() { const typed = fresh.value.replace(/,/g, ' ').trim(); return typed ? people.find(p => sameName(p.name, typed))?.name || typed : chosen.join(', '); /* nur Getipptes wird nicht gespeichert */ } };
 }
 
 function hourDialog(e, day) {
@@ -226,7 +225,8 @@ function hourDialog(e, day) {
   for (const x of [from, to, pause]) x.oninput = calc;
   const save = btn(e ? 'Speichern' : 'Eintragen', async () => {
     const n = h.value.trim(), val = +(n.includes(',') ? n.replace(/\./g, '').replace(',', '.') : n); if (!d.value) return toast('Bitte einen Tag wählen.');
-    if (!(val > 0 && val <= 24)) return toast('Bitte Beginn und Ende oder die Stunden eintragen.');
+    const free = !n && !ride.checked && p.select.value[0] === '!';      // Urlaub, Krank, Feiertag gehen auch ohne Stunden
+    if (!free && !(val > 0 && val <= 24)) return toast('Bitte Beginn und Ende oder die Stunden eintragen.');
     save.disabled = true;
     try {
       const away = !ride.checked && p.select.value[0] === '!' ? p.select.value.slice(1) : '';
@@ -250,7 +250,7 @@ function sheetCard(s, sub) {
 let query = '';
 function sheetsView() {
   const all = sheets.filter(s => kindOf(s) === tab).sort(byDay), out = [];
-  if (!all.length) return [el('div', { className: 'empty' }, el('p', { textContent: `Noch kein ${KINDS[tab]}. Lade deine leere PDF einmal hoch, danach füllst du sie hier immer wieder neu aus.` }), btn(tab === 'mass' ? 'Aufmaß schreiben' : KINDS[tab] + ' schreiben', () => newDialog(tab), { className: 'main' }))];
+  if (!all.length) return [el('div', { className: 'empty' }, el('p', { textContent: `Noch kein ${KINDS[tab]}.` + (templates.some(t => kindOf(t) === tab) ? '' : ' Lade deine leere PDF einmal hoch, danach füllst du sie hier immer wieder neu aus.') }), btn(tab === 'mass' ? 'Aufmaß schreiben' : KINDS[tab] + ' schreiben', () => newDialog(tab), { className: 'main' }))];
   const cards = el('div'), fill = () => {
     cards.replaceChildren(); let month = '';
     for (const s of all.filter(s => (s.name + ' ' + place(s)).toLowerCase().includes(query.toLowerCase()))) {
@@ -373,10 +373,42 @@ function leaveDialog(t) {
     try {
       keepMe(who);
       const s = { kind: 'urlaub', project: '', name: autoName('urlaub', '', day), day, asset: t.asset, tplName: t.name, layout: t.layout, simple: false, made: Date.now(), f, i: [] };
-      await store.put('sheets', id, s); if (!sheets.some(x => x.id === id)) sheets.push({ ...s, id }); part = 'urlaub'; openSheet(id);
+      await store.put('sheets', id, s); if (!sheets.some(x => x.id === id)) sheets.push({ ...s, id }); part = 'urlaub';
+      offerWeeks(l, id);
     } catch (e) { make.disabled = false; nope(e); }
   }, { className: 'main' });
   dialog('Urlaub beantragen', el('label', {}, 'Name', name), box, btn('+ Weiterer Zeitraum', add), sum, row(closeBtn(), make));
+}
+
+/* Nach dem Urlaubsantrag auf Wunsch die Stundenzettel schreiben: je Woche einer. Vorhandene Einträge und Zettel bleiben. */
+function offerWeeks(spans, leave) {
+  const t = templates.filter(t => kindOf(t) === 'woche').sort((a, b) => b.made - a.made)[0]; if (!t) return openSheet(leave);
+  const off = new Set();
+  for (const [from, to] of spans) for (let d = fromIso(from); isoDay(d) <= to; d = plus(d, 1)) if (workday(d)) off.add(isoDay(d));
+  const mondays = [...new Set([...off].sort().map(d => isoDay(monday(fromIso(d)))))];
+  const yes = btn('Ja, schreiben', async () => {
+    yes.disabled = true; let made = 0; const had = [];
+    try {
+      for (const mon of mondays) {
+        for (let i = 0; i < 5; i++) {
+          const d = plus(fromIso(mon), i), day = isoDay(d), what = off.has(day) ? 'Urlaub' : holiday(d) ? 'Feiertag' : '';
+          if (!what || hours.some(e => e.day === day)) continue;
+          const id = newId(), e = { day, project: '', site: what, boss: '', who: '', from: '', to: '', pause: 0, h: target(day), note: '', made: Date.now() };
+          await store.put('hours', id, e); if (!hours.some(x => x.id === id)) hours.push({ ...e, id });
+        }
+        const kw = week(fromIso(mon));
+        if (sheets.some(s => kindOf(s) === 'woche' && !s.project && isoDay(monday(fromIso(s.day))) === mon)) { had.push('KW ' + kw); continue; }
+        const id = newId(), f = t.layout ? prefillOwn(t.layout, 'woche', mon, '') : prefill('woche', mon, '');
+        const s = { kind: 'woche', project: '', name: `${KINDS.woche} KW ${kw}`, day: mon, asset: t.asset, tplName: t.name, layout: t.layout || '', simple: !!t.simple, made: Date.now(), f, i: [] };
+        await store.put('sheets', id, s); if (!sheets.some(x => x.id === id)) sheets.push({ ...s, id }); made++;
+      }
+    } catch (e) { nope(e); }
+    $('dlg').close(); await openSheet(leave);
+    toast([made ? `${made} Wochenzettel geschrieben, du findest sie unter „Wochenzettel“.` : '', had.length ? `${had.join(', ')} gab es schon: dort „Stunden neu übernehmen“ antippen.` : ''].filter(Boolean).join(' '), 10000);
+  }, { className: 'main' });
+  dialog('Stundenzettel schreiben?', el('p', { textContent: `Soll für die Urlaubstage gleich der Wochenzettel geschrieben werden? Je Woche einer: ${mondays.map(m => 'KW ' + week(fromIso(m))).join(', ')}.` }),
+    row(btn('Nein', () => { $('dlg').close(); openSheet(leave); }), yes));
+  drawWork();
 }
 
 /* Die einfachen Vorlagen übernehmen Projekt, Datum und beim Wochenzettel die eingetragenen Stunden. */
@@ -392,6 +424,18 @@ function prefill(kind, day, proj) {
   });
   if (sum) f['Summe Stunden'] = num(sum);
   return f;
+}
+
+/* Baustellenzettel wie von Hand: je Tag eine Zeile für mich und eine für jeden Kollegen, mit Funktion und Stunden. */
+function crewRows(list) {
+  const out = [];
+  for (const day of [...new Set(list.map(e => e.day))]) {
+    const sum = new Map(), add = (name, h) => sum.set(name, (sum.get(name) || 0) + h), today = list.filter(e => e.day === day);
+    for (const e of today) add(myName, e.h);
+    for (const e of today) for (const n of e.boss ? [e.boss] : splitNames(e.who)) add(n, e.h);
+    for (const [name, h] of sum) out.push({ day, h, what: ROLES[0], who: name ? [name] : [] });
+  }
+  return out;
 }
 
 /* Mitarbeiter bleibt leer, wenn man selbst der Monteur war; als Mitfahrer steht dort der Monteur.
@@ -419,14 +463,15 @@ function prefillOwn(layout, kind, day, proj) {
     : headOf(kind, p);
   const from = isoDay(mon), to = isoDay(end);
   let l = hours.filter(e => e.day >= from && e.day <= to && (kind === 'woche' ? !proj || e.project === proj : kind === 'bau' && proj && e.project === proj))
-    .sort((a, b) => a.day.localeCompare(b.day) || (a.from || '').localeCompare(b.from || '') || a.made - b.made)
-    .map(e => ({ day: e.day, h: e.h, what: siteName(e), who: e.boss ? [e.boss] : [] }));
-  const rows = kind === 'woche' ? 24 : 6;      // Wochenzettel: 6 Zeilen oben und 18 in der Materialtabelle
-  if (l.length > rows) l = [...new Set(l.map(e => e.day))].map(d => { const x = l.filter(e => e.day === d); return { day: d, h: total(x), what: x.length > 1 ? x.filter(e => e.what).map(e => `${e.what} ${num(e.h)}`).join(' / ') : x[0].what, who: [...new Set(x.flatMap(e => e.who))] }; });
+    .sort((a, b) => a.day.localeCompare(b.day) || (a.from || '').localeCompare(b.from || '') || a.made - b.made);
+  l = kind === 'bau' ? crewRows(l) : l.map(e => ({ day: e.day, h: e.h, what: siteName(e), who: e.boss ? [e.boss] : [] }));
+  const rows = 24;      // 6 Zeilen oben und 18 in der Materialtabelle
+  /* In jeder Zeile steht nur ein Name und nur eine Baustelle. Reicht der Platz nicht, werden nur Stunden desselben Tags mit gleicher Baustelle und gleichem Namen zusammengezählt. */
+  if (l.length > rows && kind === 'woche') l = [...l.reduce((m, e) => { const k = [e.day, e.what, ...e.who].join('|'), old = m.get(k); return m.set(k, old ? { ...old, h: old.h + e.h } : e); }, new Map()).values()];
   if (l.length > rows) toast('Der Zettel hat nur ' + rows + ' Zeilen. Der ' + deDay(fromIso(l[rows].day)) + ' passt nicht mehr darauf.', 9000);
-  l.slice(0, 6).forEach((e, n) => Object.assign(f, { ['DatumRow' + (n + 1)]: deDay(fromIso(e.day)), ['Baustelle FunktionRow' + (n + 1)]: kind === 'woche' ? e.what : '', ['MitarbeiterRow' + (n + 1)]: e.who.join(', '), ['StdRow' + (n + 1)]: num(e.h) }));
+  l.slice(0, 6).forEach((e, n) => Object.assign(f, { ['DatumRow' + (n + 1)]: deDay(fromIso(e.day)), ['Baustelle FunktionRow' + (n + 1)]: e.what, ['MitarbeiterRow' + (n + 1)]: e.who.join(', '), ['StdRow' + (n + 1)]: e.h ? num(e.h) : '' }));
   const split = layout === 'schein2';      // eigener Wochenzettel-Vordruck: rechts neben der Bezeichnung ist Platz für den Monteur
-  l.slice(6, rows).forEach((e, n) => Object.assign(f, { ['MengeRow' + (n + 1)]: deDay(fromIso(e.day)), ['Einheit Bezeichnung des Arbeitsvorganges bzw MaterialRow' + (n + 1)]: split ? e.what : [e.what, ...e.who].filter(Boolean).join(', '), ...(split && { ['MitarbeiterMaterialRow' + (n + 1)]: e.who.join(', ') }), ['EinzelpreisRow' + (n + 1)]: num(e.h) }));
+  l.slice(6, rows).forEach((e, n) => Object.assign(f, { ['MengeRow' + (n + 1)]: deDay(fromIso(e.day)), ['Einheit Bezeichnung des Arbeitsvorganges bzw MaterialRow' + (n + 1)]: split ? e.what : [e.what, ...e.who].filter(Boolean).join(', '), ...(split && { ['MitarbeiterMaterialRow' + (n + 1)]: e.who.join(', ') }), ['EinzelpreisRow' + (n + 1)]: e.h ? num(e.h) : '' }));
   return f;
 }
 
@@ -436,15 +481,25 @@ const hasHours = s => !!s.layout && (kindOf(s) === 'woche' || kindOf(s) === 'bau
 function freshHours(s) {
   const kind = kindOf(s), next = prefillOwn(s.layout, kind, s.day, s.project), f = { ...s.f }, mat = 'Einheit Bezeichnung des Arbeitsvorganges bzw MaterialRow';
   if (!next.DatumRow1) return null;
-  const top = n => ['DatumRow', 'Baustelle FunktionRow', 'MitarbeiterRow', 'StdRow'].map(k => k + n), low = n => ['MengeRow', mat, 'MitarbeiterMaterialRow', 'EinzelpreisRow'].map(k => k + n), used = [];
-  for (let n = 1; n <= 6; n++) {
-    /* Funktion und Mitarbeiter stehen beim Baustellenzettel nicht in den Stunden, die Eingaben zum selben Tag bleiben. */
-    if (kind === 'bau' && next['DatumRow' + n]) for (let m = 1; m <= 6; m++) if (s.f['DatumRow' + m] === next['DatumRow' + n] && !used.includes(m)) {
-      used.push(m); for (const k of ['Baustelle FunktionRow', 'MitarbeiterRow']) next[k + n] ||= s.f[k + m] || ''; break;
-    }
-    for (const k of top(n)) f[k] = next[k] || '';
+  const top = n => ['DatumRow', 'Baustelle FunktionRow', 'MitarbeiterRow', 'StdRow'].map(k => k + n), low = n => ['MengeRow', mat, 'MitarbeiterMaterialRow', 'EinzelpreisRow'].map(k => k + n);
+  /* Eine von Hand geänderte Funktion bleibt beim selben Tag und Namen. */
+  if (kind === 'bau') {
+    const key = (f, n) => (f['DatumRow' + n] || '') + '|' + (f['MitarbeiterRow' + n] || ''), roles = new Map();
+    for (let n = 1; n <= 6; n++) if (s.f['Baustelle FunktionRow' + n]) roles.set(key(s.f, n), s.f['Baustelle FunktionRow' + n]);
+    for (let n = 1; n <= 6; n++) { const old = next['StdRow' + n] && roles.get(key(next, n)); if (old) next['Baustelle FunktionRow' + n] = old; }
   }
-  if (kind === 'woche') for (let n = 1; n <= 18; n++) if (next['MengeRow' + n] || /^\d\d\.\d\d\.\d{4}$/.test(s.f['MengeRow' + n] || '')) for (const k of low(n)) f[k] = next[k] || '';
+  for (let n = 1; n <= 6; n++) for (const k of top(n)) f[k] = next[k] || '';
+  /* Zeilen in der Materialtabelle: neue Stunden schreiben, frühere Stundenzeilen leeren, Material und Texte bleiben. */
+  const hourLine = n => /^\d\d\.\d\d\.\d{4}$/.test(s.f['MengeRow' + n] || '') || kind === 'bau' && /^[\d.]+,\d\d$/.test(s.f['EinzelpreisRow' + n] || '') && ROLES.some(r => (s.f[mat + n] || '').startsWith(r + ', '));
+  if (kind !== 'bau') { for (let n = 1; n <= 18; n++) if (next['EinzelpreisRow' + n] || next['MengeRow' + n] || hourLine(n)) for (const k of low(n)) f[k] = next[k] || ''; return f; }
+  /* Beim Baustellenzettel steht dort auch Material: Stundenzeilen kommen nur in freie Zeilen oder ersetzen frühere Stundenzeilen. */
+  for (let n = 1; n <= 18; n++) if (hourLine(n)) for (const k of low(n)) f[k] = '';
+  let to = 1;
+  for (let n = 1; n <= 18 && next['MengeRow' + n]; n++, to++) {
+    while (to <= 18 && low(to).some(k => f[k])) to++;
+    if (to > 18) { toast('Unten ist kein Platz für alle Stunden. Bitte den Zettel prüfen.', 9000); break; }
+    low(n).forEach((k, i) => f[low(to)[i]] = next[k] || '');
+  }
   return f;
 }
 function refreshHours() {
@@ -548,6 +603,9 @@ function settingsView() {
   mail.onchange = () => { const t = mail.value.trim(); if (t && !mail.checkValidity()) return toast('Diese E-Mail-Adresse stimmt nicht.'); mailTo = t; mailFixed = !!t; keep('mail', { to: t, fixed: mailFixed }); };
   const words = el('input', { id: 's-words', value: ownWords.join(', '), autocomplete: 'off', placeholder: 'z. B. Wago, Unterputz' });
   words.onchange = () => { ownWords = splitNames(words.value); allowWords(); keep('words', { list: ownWords }); };
+  const pick = (id, options, value) => { const s = el('select', { id }, ...Object.entries(options).map(([k, [t]]) => el('option', { value: k, textContent: t }))); s.value = value; return s; };
+  const color = pick('s-pen-color', PENS, pen.color), size = pick('s-pen-size', SIZES, pen.size);
+  color.onchange = size.onchange = () => { const d = { color: color.value, size: size.value }; setPen(d); settings = [...settings.filter(s => s.id !== 'pen'), { id: 'pen', ...d }]; keep('pen', d); };
   const sum = el('p', { className: 'hint', id: 's-sum' }), showSum = l => sum.textContent = `Zusammen ${num(l.reduce((a, b) => a + b, 0))} Stunden pro Woche. Was darüber liegt, zählt als Überstunden.`;
   const days = contract().map((h, i) => el('input', { id: 's-work-' + i, value: h.toLocaleString('de-DE'), inputMode: 'decimal', autocomplete: 'off' })); showSum(contract());
   days.forEach(x => x.onchange = () => {
@@ -563,7 +621,7 @@ function settingsView() {
   const list = [...people].sort((x, y) => x.name.localeCompare(y.name, 'de')).map(p => el('div', { className: 'card' }, el('span', { className: 'who', textContent: p.name }), btn('Ändern', () => personDialog(p), { ariaLabel: p.name + ' ändern' }), btn('Löschen', async () => {
     try { await store.del('people', p.id); people = people.filter(x => x.id !== p.id); drawWork(); toast(`„${p.name}“ ist aus der Liste gelöscht. Vorhandene Zettel bleiben.`); } catch (e) { nope(e); }
   }, { ariaLabel: p.name + ' löschen' })));
-  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words)), el('h3', { textContent: 'Vertragszeit' }), el('div', { className: 'work' }, ...days.map((x, i) => el('label', {}, DAYS[i].slice(0, 2), x))), sum, el('h3', { textContent: 'Mitarbeiter' }),
+  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words), el('label', {}, 'Schriftfarbe auf den Zetteln', color), el('label', {}, 'Schriftgröße auf den Zetteln', size)), el('h3', { textContent: 'Vertragszeit' }), el('div', { className: 'work' }, ...days.map((x, i) => el('label', {}, DAYS[i].slice(0, 2), x))), sum, el('h3', { textContent: 'Mitarbeiter' }),
     el('form', { className: 'week', onsubmit: add }, fresh, el('button', { className: 'main', textContent: 'Hinzufügen' })), ...(list.length ? list : [el('p', { className: 'empty', textContent: 'Noch keine Mitarbeiter gespeichert.' })]), ...backupView()];
 }
 function personDialog(p) {

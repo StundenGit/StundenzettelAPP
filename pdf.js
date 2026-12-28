@@ -5,11 +5,19 @@ const CHECK = 'M0 5L4 9L11 0';
 const readPdf = bytes => pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
 
 const ruler = document.createElement('canvas').getContext('2d');
-function fieldLines(f, text) {
+function fieldLines(f, text, size = fitSize(f, text)) {
   const all = String(text || '').split('\n'); if (!f.multi) return all;
-  ruler.font = f.size + 'px Helvetica,Arial,sans-serif';
+  ruler.font = size + 'px Helvetica,Arial,sans-serif'; const wide = t => ruler.measureText(t).width > f.w - 4;
   return all.flatMap(line => {
-    const out = ['']; for (const w of line.split(' ')) { const t = out.at(-1) ? out.at(-1) + ' ' + w : w; if (out.at(-1) && ruler.measureText(t).width > f.w - 4) out.push(w); else out[out.length - 1] = t; } return out;
+    const out = [''];
+    for (let w of line.split(' ')) {
+      const t = out.at(-1) ? out.at(-1) + ' ' + w : w; if (!wide(t)) { out[out.length - 1] = t; continue; }
+      if (out.at(-1)) out.push('');
+      /* Ein Wort, das allein zu lang ist, wird mitten durchgebrochen. */
+      while (wide(w)) { let n = w.length - 1; while (n > 1 && wide(w.slice(0, n))) n--; out[out.length - 1] = w.slice(0, n); out.push(''); w = w.slice(n); }
+      out[out.length - 1] = w;
+    }
+    return out;
   });
 }
 
@@ -38,8 +46,18 @@ async function pageFields(page, vp, nr, layout) {
   if (layout) for (const f of out) if (f.kind === 'text' && LOW.includes(f.name)) { f.low = true; f.multi = false; f.size = 11; }
   if (out.some(f => f.name === 'Baustelle FunktionRow1')) for (const f of out) f.label = scheinLabel(f.name);
   out.filter(f => f.kind === 'sign').forEach((f, n) => { f.other = n > 0; });   // erste Unterschrift: eigene, weitere: Kunde
-  return out;
+  return sized(out);
 }
+
+/* Schrift auf den Zetteln, wählbar in den Einstellungen. Unterschriften und Haken bleiben blau. */
+const PENS = { blau: ['Blau', '#0b1470'], schwarz: ['Schwarz', '#000000'], rot: ['Rot', '#b00000'], gruen: ['Grün', '#0b5d2a'] };
+const SIZES = { klein: ['Klein', .85], normal: ['Normal', 1], gross: ['Groß', 1.2] };
+let pen = { color: 'blau', size: 'normal' };
+const penSize = () => (SIZES[pen.size] || SIZES.normal)[1];
+const penHex = () => (PENS[pen.color] || PENS.blau)[1];
+const penRgb = () => [1, 3, 5].map(i => parseInt(penHex().slice(i, i + 2), 16) / 255);
+function setPen(p) { pen = { color: p?.color || 'blau', size: p?.size || 'normal' }; document.documentElement.style.setProperty('--pen', penHex()); }
+const sized = fields => { for (const f of fields) if (f.kind === 'text' || f.kind === 'choice') f.size *= penSize(); return fields; };
 
 /* Die Standardschrift kennt nur westeuropäische Zeichen; andere werden zu "?". */
 function cleaner(font, lost) {
@@ -74,7 +92,7 @@ function aufmassFields() {
   add('Datum', 0, -12, 53, 12, { ox: 797, oy: 500, r: 90 });
   add('Unterschrift Auftragnehmer', 0, -20, 81, 22, { ox: 804, oy: 323, r: 90, kind: 'sign' });
   add('Unterschrift Auftraggeber', 0, -20, 87, 22, { ox: 804, oy: 429, r: 90, kind: 'sign', other: true });
-  return out;
+  return sized(out);
 }
 /* Spaltensumme; "3x2,5" zählt als Produkt. Ohne Zahlen bleibt die Summe leer. */
 function columnSum(name, f) {
@@ -92,15 +110,20 @@ function onPage(f, x, y) {
   if (!f.r) return [x, y];
   const a = f.r * Math.PI / 180; return [f.ox + x * Math.cos(a) + y * Math.sin(a), f.oy - x * Math.sin(a) + y * Math.cos(a)];
 }
-/* Lange Einträge werden in einzeiligen Feldern kleiner gesetzt, damit sie hineinpassen. */
-function fitSize(f, text) {
-  if (f.multi) return f.size;
-  ruler.font = f.size + 'px Helvetica,Arial,sans-serif'; const w = ruler.measureText(String(text || '')).width;
-  return w > f.w - 4 ? Math.max(4.5, f.size * (f.w - 4) / w) : f.size;
+/* Passt ein Eintrag nicht, wird in mehrzeiligen Feldern umgebrochen und die Schrift etwas kleiner gesetzt. */
+function fitsAt(f, text, size) {
+  const lines = fieldLines(f, text, size), rows = f.multi ? Math.max(1, Math.floor((f.h - size * .2) / (size * 1.15))) : lines.length;
+  ruler.font = size + 'px Helvetica,Arial,sans-serif'; return lines.length <= rows && lines.every(t => ruler.measureText(t).width <= f.w - 4);
 }
+function fitSize(f, text) {
+  let size = f.size; while (size > 4.5 && !fitsAt(f, text, size)) size = Math.max(4.5, size - .25);
+  return size;
+}
+/* Beim Tippen wird die Schrift nie kleiner. Kleiner gesetzt wird nur, was die App oder eine Auswahlliste einträgt. */
+const full = (f, text) => !fitsAt(f, text, f.size);
 function fieldText(f, v) {
   const s = fitSize(f, v);
-  return fieldLines(f, v).map((t, n) => {
+  return fieldLines(f, v, s).map((t, n) => {
     ruler.font = s + 'px Helvetica,Arial,sans-serif'; const w = ruler.measureText(t).width;
     return { t, s, x: f.align === 1 ? f.x + (f.w - w) / 2 : f.align === 2 ? f.x + f.w - w - 2 : f.x + 2, y: (f.multi ? f.y + s : f.low ? f.y + f.h - 3 : f.y + f.h / 2 + s * .35) + n * s * 1.15 };
   });
@@ -112,14 +135,19 @@ function fieldItems(f, v) {
 
 /* spot: Punkt der angezeigten Seite in PDF-Koordinaten; turn: Drehung der Seite. */
 function drawItems(page, items, font, clean, spot, turn) {
-  const { rgb, degrees } = PDFLib, color = rgb(.043, .078, .44);
+  const { rgb, degrees } = PDFLib, color = rgb(.043, .078, .44), write = rgb(...penRgb());
   for (const it of items) {
     const [x, y] = spot(it.x, it.y), rotate = degrees(turn + (it.r || 0));
-    if (it.k === 'text') page.drawText(clean(it.t), { x, y, size: it.s, font, color, rotate });
+    if (it.k === 'text') page.drawText(clean(it.t), { x, y, size: it.s, font, color: write, rotate });
     else page.drawSvgPath(it.k === 'check' ? CHECK : it.d, { x, y, scale: it.s / (it.k === 'check' ? 11 : 100), borderColor: color, borderWidth: it.k === 'check' ? 1.8 : 2.4, borderLineCap: 1, rotate });
   }
 }
 
+/* Farbe für ein Formularfeld: pdf-lib liest sie aus dessen Vorgabe ("DA"). */
+function paint(field) {
+  const op = ' ' + penRgb().map(n => +n.toFixed(3)).join(' ') + ' rg';
+  for (const x of [field.acroField, ...field.acroField.getWidgets()]) { const da = x.getDefaultAppearance(); if (da || x === field.acroField) x.setDefaultAppearance((da || '/Helv 0 Tf') + op); }
+}
 async function fillPdf(bytes, src, fields, values, items, flatten) {
   const out = await PDFLib.PDFDocument.load(bytes), lost = new Set();
   const font = await out.embedFont(PDFLib.StandardFonts.Helvetica), clean = cleaner(font, lost), extra = [];
@@ -130,7 +158,7 @@ async function fillPdf(bytes, src, fields, values, items, flatten) {
       if (f.own || f.kind === 'sign' || seen.has(f.name) || !(f.name in values)) continue;
       seen.add(f.name);
       const v = values[f.name];
-      if (f.low) { extra.push(...fieldItems(f, v)); continue; }      // selbst zeichnen, wie auf dem Bildschirm
+      if (f.low || f.multi && f.kind === 'text') { extra.push(...fieldItems(f, v)); continue; }      // selbst zeichnen, wie auf dem Bildschirm
       try {
         if (f.kind === 'check') v ? form.getCheckBox(f.name).check() : form.getCheckBox(f.name).uncheck();
         else if (f.kind === 'radio') {
@@ -138,10 +166,12 @@ async function fillPdf(bytes, src, fields, values, items, flatten) {
           try { g.select(v); } catch { g.select(g.getOptions()[+v]); }
         } else if (f.kind === 'choice') {
           const g = form.getFieldMaybe(f.name), o = f.options.find(o => o.exportValue === v);
+          paint(g);
           if (!v) g.clear(); else try { g.select(v); } catch { g.select(o.displayValue); }
         } else {
           const t = form.getTextField(f.name); if (t.getMaxLength() < String(v ?? '').length) t.removeMaxLength(); const s = fitSize(f, v);
-          if (f.auto || s < f.size) t.setFontSize(s);
+          if (f.auto || s < f.size || penSize() !== 1) t.setFontSize(s);
+          paint(t);
           t.setText(clean(v));
         }
       } catch (e) {
