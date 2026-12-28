@@ -51,13 +51,14 @@ async function pageFields(page, vp, nr, layout) {
 
 /* Schrift auf den Zetteln, wählbar in den Einstellungen. Unterschriften und Haken bleiben blau. */
 const PENS = { blau: ['Blau', '#0b1470'], schwarz: ['Schwarz', '#000000'], rot: ['Rot', '#b00000'], gruen: ['Grün', '#0b5d2a'] };
-const SIZES = { klein: ['Klein', .85], normal: ['Normal', 1], gross: ['Groß', 1.2] };
+/* Größe als Zahl in Punkt; „Standard“ lässt jedem Feld seine eigene Größe. */
+const SIZES = { normal: ['Standard'], ...Object.fromEntries([7, 8, 9, 10, 11, 12, 13, 14].map(n => ['p' + n, [String(n), n]])) };
 let pen = { color: 'blau', size: 'normal' };
-const penSize = () => (SIZES[pen.size] || SIZES.normal)[1];
+const penPt = () => SIZES[pen.size]?.[1];
 const penHex = () => (PENS[pen.color] || PENS.blau)[1];
 const penRgb = () => [1, 3, 5].map(i => parseInt(penHex().slice(i, i + 2), 16) / 255);
 function setPen(p) { pen = { color: p?.color || 'blau', size: p?.size || 'normal' }; document.documentElement.style.setProperty('--pen', penHex()); }
-const sized = fields => { for (const f of fields) if (f.kind === 'text' || f.kind === 'choice') f.size *= penSize(); return fields; };
+const sized = fields => { for (const f of fields) if (f.kind === 'text' || f.kind === 'choice') { f.base ??= f.size; f.size = penPt() || f.base; } return fields; };
 
 /* Die Standardschrift kennt nur westeuropäische Zeichen; andere werden zu "?". */
 function cleaner(font, lost) {
@@ -170,7 +171,7 @@ async function fillPdf(bytes, src, fields, values, items, flatten) {
           if (!v) g.clear(); else try { g.select(v); } catch { g.select(o.displayValue); }
         } else {
           const t = form.getTextField(f.name); if (t.getMaxLength() < String(v ?? '').length) t.removeMaxLength(); const s = fitSize(f, v);
-          if (f.auto || s < f.size || penSize() !== 1) t.setFontSize(s);
+          if (f.auto || s < f.size || penPt()) t.setFontSize(s);
           paint(t);
           t.setText(clean(v));
         }

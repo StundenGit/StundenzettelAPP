@@ -152,3 +152,9 @@ dialog:has(.pages){width:min(900px,calc(100vw - 32px))}
 /* Reiter im Projektordner: eine Zeile zum seitlich Wischen. */
 .parts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.parts::-webkit-scrollbar{display:none}.parts button{border-radius:0}
 .set select{font-size:16px;max-width:460px;width:100%}
+
+.penbtn .dot,#penmenu .dot{display:inline-block;width:16px;height:16px;border-radius:50%;background:var(--pen,#0b1470);border:2px solid #fff;box-shadow:0 0 0 1px var(--line);vertical-align:-3px}
+#penmenu{position:fixed;z-index:40;display:flex;flex-direction:column;min-width:170px;background:var(--bar);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 6px 24px #0005}
+#penmenu button{display:flex;align-items:center;gap:10px;justify-content:flex-start;text-align:left;border:0;background:transparent}
+#penmenu .tickmark{margin-left:auto}
+#penmenu .penrow{display:flex;align-items:center;gap:10px;padding:8px 10px}#penmenu input[type=range]{width:180px;accent-color:var(--accent);touch-action:none}#penmenu b{min-width:66px;font-variant-numeric:tabular-nums}

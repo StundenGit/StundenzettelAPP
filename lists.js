@@ -605,6 +605,7 @@ function settingsView() {
   words.onchange = () => { ownWords = splitNames(words.value); allowWords(); keep('words', { list: ownWords }); };
   const pick = (id, options, value) => { const s = el('select', { id }, ...Object.entries(options).map(([k, [t]]) => el('option', { value: k, textContent: t }))); s.value = value; return s; };
   const color = pick('s-pen-color', PENS, pen.color), size = pick('s-pen-size', SIZES, pen.size);
+  size.value ||= 'normal';
   color.onchange = size.onchange = () => { const d = { color: color.value, size: size.value }; setPen(d); settings = [...settings.filter(s => s.id !== 'pen'), { id: 'pen', ...d }]; keep('pen', d); };
   const sum = el('p', { className: 'hint', id: 's-sum' }), showSum = l => sum.textContent = `Zusammen ${num(l.reduce((a, b) => a + b, 0))} Stunden pro Woche. Was darüber liegt, zählt als Überstunden.`;
   const days = contract().map((h, i) => el('input', { id: 's-work-' + i, value: h.toLocaleString('de-DE'), inputMode: 'decimal', autocomplete: 'off' })); showSum(contract());
@@ -621,7 +622,7 @@ function settingsView() {
   const list = [...people].sort((x, y) => x.name.localeCompare(y.name, 'de')).map(p => el('div', { className: 'card' }, el('span', { className: 'who', textContent: p.name }), btn('Ändern', () => personDialog(p), { ariaLabel: p.name + ' ändern' }), btn('Löschen', async () => {
     try { await store.del('people', p.id); people = people.filter(x => x.id !== p.id); drawWork(); toast(`„${p.name}“ ist aus der Liste gelöscht. Vorhandene Zettel bleiben.`); } catch (e) { nope(e); }
   }, { ariaLabel: p.name + ' löschen' })));
-  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Feste E-Mail-Adresse (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words), el('label', {}, 'Schriftfarbe auf den Zetteln', color), el('label', {}, 'Schriftgröße auf den Zetteln', size)), el('h3', { textContent: 'Vertragszeit' }), el('div', { className: 'work' }, ...days.map((x, i) => el('label', {}, DAYS[i].slice(0, 2), x))), sum, el('h3', { textContent: 'Mitarbeiter' }),
+  return [el('div', { className: 'set' }, el('label', {}, 'Mein Name (für Wochenzettel und Urlaubsanträge)', name), el('label', {}, 'Empfänger-E-Mail, z. B. Büro (steht am Computer beim Senden schon drin)', mail), el('label', {}, 'Eigene Wörter (gelten bei der Rechtschreibung als richtig)', words), el('label', {}, 'Schriftfarbe auf den Zetteln', color), el('label', {}, 'Schriftgröße auf den Zetteln', size)), el('h3', { textContent: 'Vertragszeit' }), el('div', { className: 'work' }, ...days.map((x, i) => el('label', {}, DAYS[i].slice(0, 2), x))), sum, el('h3', { textContent: 'Mitarbeiter' }),
     el('form', { className: 'week', onsubmit: add }, fresh, el('button', { className: 'main', textContent: 'Hinzufügen' })), ...(list.length ? list : [el('p', { className: 'empty', textContent: 'Noch keine Mitarbeiter gespeichert.' })]), ...backupView()];
 }
 function personDialog(p) {

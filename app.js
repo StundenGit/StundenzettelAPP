@@ -246,8 +246,42 @@ function drawTools() {
   // Text, Datum und Haken nur bei PDFs ohne Felder, sonst tippt man direkt in die Felder.
   $('tools').replaceChildren(...(cur.fields.length ? [] : [t('Text', 'text'), t('Datum', 'date'), t('Haken', 'check')]), t('Unterschrift', 'sign'), ...(hasHours(cur.sheet) ? [b('Stunden neu übernehmen', refreshHours)] : []),
     b('Rückgängig', () => { const s = undo.pop(); if (!s) return; Object.assign(cur.sheet, JSON.parse(s)); $('title').value = cur.sheet.name; sel = null; drawEdit(); changed(); drawMarks(); }, { disabled: !undo.length }),
-    b('−', () => zoom(1 / 1.4), { ariaLabel: 'Verkleinern' }), b('+', () => zoom(1.4), { ariaLabel: 'Vergrößern' }));
+    b('−', () => zoom(1 / 1.4), { ariaLabel: 'Verkleinern' }), b('+', () => zoom(1.4), { ariaLabel: 'Vergrößern' }), penButton('size'), penButton('color'));
 }
+/* Schriftgröße und -farbe direkt am Blatt: zwei kleine Knöpfe mit Dropdown. Gilt wie in den Einstellungen für alle Zettel. */
+function penButton(key) {
+  const color = key === 'color', btnEl = el('button', { type: 'button', className: 'penbtn', ariaLabel: color ? 'Schriftfarbe' : 'Schriftgröße', ariaHasPopup: 'menu' });
+  btnEl.append(color ? el('span', { className: 'dot' }) : 'Aa', ' ▾');
+  btnEl.onclick = () => {
+    const open = $('penmenu'), same = open?.dataset.key === key; open?.remove(); if (same) return;
+    const all = color ? PENS : SIZES, menu = el('div', { id: 'penmenu', role: 'menu' });
+    menu.dataset.key = key;
+    if (!color) sizeSlider(menu);
+    else menu.append(...Object.entries(all).map(([k, [name, hex]]) => {
+      const item = el('button', { type: 'button', role: 'menuitemradio', ariaChecked: String(pen[key] === k), onclick: () => { menu.remove(); choosePen(key, k); } });
+      if (color) { const d = el('span', { className: 'dot' }); d.style.background = hex; item.append(d); }
+      item.append(name, el('span', { className: 'tickmark', textContent: pen[key] === k ? '✓' : '' })); return item;
+    }));
+    document.body.append(menu);
+    const r = btnEl.getBoundingClientRect(); menu.style.top = r.bottom + 4 + 'px'; menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  };
+  return btnEl;
+}
+/* Größe als Schieber: beim Ziehen sieht man die Wirkung sofort, gespeichert wird beim Loslassen. */
+function sizeSlider(menu) {
+  const num = el('b', { textContent: SIZES[pen.size]?.[1] || 'Standard' }), range = el('input', { type: 'range', id: 'pen-range', min: 7, max: 14, step: 1, value: SIZES[pen.size]?.[1] || 9, ariaLabel: 'Schriftgröße' });
+  range.oninput = () => { num.textContent = range.value; choosePen('size', 'p' + range.value, false); };
+  range.onchange = () => choosePen('size', 'p' + range.value);
+  const std = el('button', { type: 'button', textContent: 'Standard', onclick: () => { num.textContent = 'Standard'; range.value = 9; choosePen('size', 'normal'); } });
+  menu.append(el('div', { className: 'penrow' }, range, num), std);
+}
+function choosePen(key, value, save = true) {
+  const d = { color: pen.color, size: SIZES[pen.size] ? pen.size : 'normal', [key]: value }; setPen(d);
+  if (cur) sized(cur.fields);
+  settings = [...settings.filter(s => s.id !== 'pen'), { id: 'pen', ...d }]; drawMarks();
+  if (save) store.put('settings', 'pen', d).catch(nope);
+}
+addEventListener('pointerdown', e => { if (!e.target.closest?.('#penmenu, .penbtn')) $('penmenu')?.remove(); }, true);
 function pick(k) {
   select(null);
   if (k === 'sign' && tool !== k) return signature ? dialog('Unterschrift', el('div', { className: 'stack' },
@@ -553,7 +587,7 @@ async function start(kept) {
   const loaded = new Set();
   const take = {
     templates: l => templates = l, projects: l => projects = l, hours: l => hours = l, people: l => people = l, files: l => files = l, sheets: l => sheets = l,
-    settings: l => { settings = l; const s = l.find(x => x.id === 'signature'); if (s) signature = { d: s.d, w: s.w, h: s.h }; const m = l.find(x => x.id === 'mail'); mailTo = m?.to ?? mailTo; mailFixed = !!m?.fixed; myName = l.find(x => x.id === 'me')?.name || myName; ownWords = l.find(x => x.id === 'words')?.list || []; setPen(l.find(x => x.id === 'pen')); }
+    settings: l => { settings = l; const s = l.find(x => x.id === 'signature'); if (s) signature = { d: s.d, w: s.w, h: s.h }; const m = l.find(x => x.id === 'mail'); mailTo = m?.to ?? mailTo; mailFixed = !!m?.fixed; myName = l.find(x => x.id === 'me')?.name || myName; ownWords = l.find(x => x.id === 'words')?.list || []; setPen(l.find(x => x.id === 'pen')); if (cur) { sized(cur.fields); drawMarks(); drawTools(); } }
   };
   for (const col in take) store.watch(col, (l, cached) => {
     take[col](l); if (!cached) loaded.add(col);
